@@ -114,7 +114,7 @@ def main():
     common.setdefault("imeWhitelist", rules["common"].get("imeWhitelist", []))
     common["replacementGuide"] = [
         {"name": "F-Droid", "url": "https://f-droid.org/", "note": "开源应用目录, 只上架自由开源软件."},
-        {"name": "GitHub Releases", "url": "https://github.com/amirzaidi/Launcher3/releases", "note": "开发者官方发布页, 优先官方仓库."},
+        {"name": "GitHub Releases", "url": "https://github.com/", "note": "开发者官方发布页, 优先官方仓库."},
         {"name": "Obtainium", "url": "https://f-droid.org/packages/dev.imranr.obtainium.fdroid/", "note": "从官方来源跟踪并更新应用."},
     ]
     common["replacements"] = [
