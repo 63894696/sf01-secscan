@@ -10,6 +10,7 @@ RULES=""
 MODE="fix"
 RESTORE_FILE=""
 CERTS=0
+TRACKERS=0
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 ROOT_DIR="$(cd "$SCRIPT_DIR/.." && pwd)"
 RULES_DEFAULT="$ROOT_DIR/rules/rules.json"
@@ -24,10 +25,11 @@ usage() {
   --restore-file F 回滚模式并指定快照文件
   --device SERIAL  指定设备 (adb -s SERIAL), 默认用唯一连接的设备
   --rules PATH     指定规则文件, 默认 rules/rules.json
-  --certs          深入检查证书指纹 (拉取用户区 APK, 可能耗时)
+  --certs          深入检查证书指纹和规则签名指纹 (拉取用户区 APK, 可能耗时)
+  --trackers       扫描追踪器特征(Exodus Privacy) (拉取用户区 APK, 可能耗时)
   -h, --help       显示本帮助
 
-只读检查项: 通知监听器, 无障碍, 监控软件名单(Echap), 关注应用, 默认桌面, 输入法, 定位开关.
+只读检查项: 通知监听器, 无障碍, 监控软件名单(Echap), 关注应用, 危险权限(麦克风/相机/短信/通讯录/后台位置), 默认桌面, 输入法, 定位开关; 加 --certs 核对签名指纹, 加 --trackers 扫描追踪器特征.
 修复项(需 --apply 且逐项确认): 清空通知监听器, 清空无障碍, 禁用关注应用,
 撤销关注应用定位权限, 强停进程, 设默认桌面, 设默认输入法并禁用非白名单输入法.
 回滚项(需 --restore --apply 且逐项确认): 按快照恢复监听器, 无障碍, 默认桌面, 输入法.
@@ -38,6 +40,7 @@ while [ $# -gt 0 ]; do
   case "$1" in
     --apply) APPLY=1 ;;
     --certs) CERTS=1 ;;
+    --trackers) TRACKERS=1 ;;
     --restore) MODE=restore ;;
     --restore-file) MODE=restore; RESTORE_FILE="${2:-}"; shift ;;
     --device) SERIAL="${2:-}"; shift ;;
@@ -172,6 +175,10 @@ with open(os.path.join(out, 'updated'), 'w', encoding='utf-8') as f:
     f.write(str(rules.get('updated') or ''))
 with open(os.path.join(out, 'schema'), 'w', encoding='utf-8') as f:
     f.write(str(rules.get('schema') or ''))
+with open(os.path.join(out, 'pins'), 'w', encoding='utf-8') as f:
+    for p in collect(common, 'signerPins'):
+        if isinstance(p, dict) and p.get('pkg') and p.get('sha256'):
+            f.write('%s\t%s\t%s\n' % (p.get('pkg',''), p.get('name', p.get('pkg','')), str(p.get('sha256','')).upper()))
 PY
 if [ $? -ne 0 ]; then
   exit 1
@@ -394,7 +401,7 @@ if [ "$MODE" = "restore" ]; then
 fi
 
 # ---------- 1. 通知监听器 ----------
-echo "[1/7] 通知监听器"
+echo "[1/9] 通知监听器"
 LISTENERS="$(sh_ settings get secure enabled_notification_listeners)"
 if [ -z "$LISTENERS" ] || [ "$LISTENERS" = "null" ]; then
   echo "  [正常] 通知监听器为空"
@@ -420,7 +427,7 @@ fi
 echo
 
 # ---------- 2. 无障碍服务 ----------
-echo "[2/7] 无障碍服务"
+echo "[2/9] 无障碍服务"
 A11Y="$(sh_ settings get secure enabled_accessibility_services)"
 if [ -z "$A11Y" ] || [ "$A11Y" = "null" ]; then
   echo "  [正常] 未启用无障碍服务"
@@ -438,7 +445,7 @@ fi
 echo
 
 # ---------- 3. 监控软件名单 (Echap stalkerware-indicators) ----------
-echo "[3/7] 监控软件名单 (Echap stalkerware-indicators)"
+echo "[3/9] 监控软件名单 (Echap stalkerware-indicators)"
 SW_PKGS_COUNT=0
 SW_CERTS_COUNT=0
 [ -f "$TMP/sw_pkgs" ] && SW_PKGS_COUNT="$(grep -c . "$TMP/sw_pkgs" 2>/dev/null || echo 0)"
@@ -539,8 +546,57 @@ else
 fi
 echo
 
+# ---------- 签名核对 (规则 common.signerPins, 需 --certs) ----------
+if [ -s "$TMP/pins" ]; then
+  echo "[信息] 签名核对 (规则 common.signerPins)"
+  if [ "$CERTS" -eq 0 ]; then
+    echo "  [说明] 未启用. 加 --certs 拉取 APK 核对签名证书 SHA-256"
+  else
+    PIN_SIGNER="$(command -v apksigner 2>/dev/null || true)"
+    if [ -z "$PIN_SIGNER" ]; then
+      for f in "$HOME"/android-sdk/*/apksigner; do [ -x "$f" ] && { PIN_SIGNER="$f"; break; }; done
+    fi
+    if [ -z "$PIN_SIGNER" ] && ! command -v keytool >/dev/null 2>&1; then
+      echo "  [说明] 未找到 apksigner 或 keytool, 跳过签名核对"
+    else
+      PIN_OK=0
+      PIN_BAD=0
+      while IFS=$'\t' read -r pkg name expect; do
+        [ -z "$pkg" ] && continue
+        if ! is_installed "$pkg"; then
+          echo "  [信息] $name ($pkg): 未安装"
+          continue
+        fi
+        path="$(sh_ pm path "$pkg" | sed -n 's/^package://p')"
+        [ -z "$path" ] && { echo "  [信息] $name ($pkg): 无法读取 APK 路径"; continue; }
+        tmpapk="$TMP/pin.apk"
+        "${ADB[@]}" exec-out cat "$path" </dev/null 2>/dev/null > "$tmpapk"
+        if [ -n "$PIN_SIGNER" ]; then
+          got="$("$PIN_SIGNER" verify --print-certs "$tmpapk" 2>/dev/null | sed -n 's/^.*SHA-256 digest: *//p' | tr -d ' \r' | tr 'a-f' 'A-F')"
+        else
+          got="$(keytool -printcert -jarfile "$tmpapk" 2>/dev/null | sed -n 's/.*SHA256: *//p' | tr -d ' \r:' | tr 'a-f' 'A-F')"
+        fi
+        rm -f "$tmpapk"
+        if printf '%s\n' "$got" | grep -qx "$expect"; then
+          echo "  [正常] $name ($pkg): 签名符合"
+          PIN_OK=$((PIN_OK+1))
+        else
+          echo "  [风险] $name ($pkg): 签名不符! 当前 ${got:-无法读取}, 期望 $expect"
+          PIN_BAD=$((PIN_BAD+1))
+        fi
+      done < "$TMP/pins"
+      if [ "$PIN_BAD" -gt 0 ]; then
+        echo "  [风险] 有 $PIN_BAD 个应用签名不符, 可能被替换或并非官方版本"
+      elif [ "$PIN_OK" -gt 0 ]; then
+        echo "  签名核对通过 $PIN_OK 个"
+      fi
+    fi
+  fi
+  echo
+fi
+
 # ---------- 4. 关注应用 (禁用 + 定位权限) ----------
-echo "[4/7] 关注应用 (来自规则 watch)"
+echo "[4/9] 关注应用 (来自规则 watch)"
 if [ -z "$PROFILE_NAME" ]; then
   echo "  [说明] 未匹配厂商规则, 无关注应用清单"
 elif [ "$WATCH_COUNT" -eq 0 ]; then
@@ -579,7 +635,7 @@ fi
 echo
 
 # ---------- 4. 强停进程 ----------
-echo "[5/7] 强停进程 (规则 watch 中已安装的关注应用)"
+echo "[5/9] 强停进程 (规则 watch 中已安装的关注应用)"
 if [ "$WATCH_COUNT" -eq 0 ] || [ -z "$PROFILE_NAME" ]; then
   echo "  [说明] 无关注应用清单"
 else
@@ -591,8 +647,53 @@ else
 fi
 echo
 
-# ---------- 5. 默认桌面 ----------
-echo "[6/7] 默认桌面"
+# ---------- 6. 危险权限审计 (只读) ----------
+echo "[6/9] 危险权限审计 (只读)"
+# 仅用户区应用 (pm list packages -3), 已禁用应用跳过
+AUDIT_PERMS=(
+  "麦克风:android.permission.RECORD_AUDIO"
+  "相机:android.permission.CAMERA"
+  "短信:android.permission.READ_SMS:android.permission.RECEIVE_SMS:android.permission.SEND_SMS:android.permission.RECEIVE_MMS"
+  "通讯录:android.permission.READ_CONTACTS:android.permission.WRITE_CONTACTS"
+  "后台位置:android.permission.ACCESS_BACKGROUND_LOCATION"
+)
+AUDIT_APPS="$(sh_ pm list packages -3 | sed 's/^package://')"
+AUDIT_HITS=0
+AUDIT_TOTAL=0
+if [ -z "$AUDIT_APPS" ]; then
+  echo "  [正常] 无用户区应用"
+else
+  while IFS= read -r pkg; do
+    [ -z "$pkg" ] && continue
+    is_disabled "$pkg" && continue
+    AUDIT_TOTAL=$((AUDIT_TOTAL+1))
+    dump="$(sh_ dumpsys package "$pkg")"
+    items=""
+    for spec in "${AUDIT_PERMS[@]}"; do
+      name="${spec%%:*}"
+      IFS=':' read -ra plist <<< "${spec#*:}"
+      hit=0
+      for p in "${plist[@]}"; do
+        if printf '%s\n' "$dump" | grep -qE "${p}: granted=true"; then hit=1; break; fi
+      done
+      [ "$hit" -eq 1 ] && items="${items:+$items, }$name"
+    done
+    if [ -n "$items" ]; then
+      AUDIT_HITS=$((AUDIT_HITS+1))
+      echo "  [注意] $pkg: $items"
+    fi
+  done <<< "$AUDIT_APPS"
+  if [ "$AUDIT_HITS" -eq 0 ]; then
+    echo "  [正常] 已检查用户区启用应用 $AUDIT_TOTAL 个, 未发现已授予上述权限"
+  else
+    echo "  已检查用户区启用应用 $AUDIT_TOTAL 个, 其中 $AUDIT_HITS 个已获上述敏感权限(需逐个确认是否必要; 本项只读, 不自动撤销)"
+  fi
+  echo "  说明: 只列用户区应用(不含系统分区预装); 短信=读/收/发短信/收彩信, 通讯录=读/写联系人, 后台位置=退到后台仍能定位"
+fi
+echo
+
+# ---------- 7. 默认桌面 ----------
+echo "[7/9] 默认桌面"
 HOME_COMPS="$(sh_ cmd package query-activities --brief -a android.intent.action.MAIN -c android.intent.category.HOME \
   | grep -oE '[A-Za-z0-9_.]+/[A-Za-z0-9_.$]+' | sort -u)"
 CUR_HOME="$(sh_ cmd package resolve-activity --brief -a android.intent.action.MAIN -c android.intent.category.HOME \
@@ -626,8 +727,8 @@ else
 fi
 echo
 
-# ---------- 6. 输入法 ----------
-echo "[7/7] 输入法"
+# ---------- 8. 输入法 ----------
+echo "[8/9] 输入法"
 IME_ALL="$(sh_ ime list -a -s)"
 IME_ENABLED="$(sh_ ime list -s)"
 DEF_IME="$(sh_ settings get secure default_input_method)"
@@ -668,6 +769,39 @@ else
     fi
   done <<< "$IME_ALL"
   DEF_IME="$SAVED_DEF"
+fi
+echo
+
+# ---------- 9. 追踪器特征 (Exodus Privacy, 需 --trackers) ----------
+echo "[9/9] 追踪器特征 (Exodus Privacy)"
+if [ "$TRACKERS" -eq 0 ]; then
+  echo "  [说明] 未启用. 加 --trackers 拉取用户区 APK 扫描 (可能耗时)"
+else
+  echo "  正在扫描用户区应用 APK (可能耗时)"
+  TRK_HITS=0
+  TRK_TOTAL=0
+  while IFS= read -r pkg; do
+    [ -z "$pkg" ] && continue
+    is_disabled "$pkg" && continue
+    path="$(sh_ pm path "$pkg" | sed -n 's/^package://p')"
+    [ -z "$path" ] && continue
+    tmpapk="$TMP/trk.apk"
+    "${ADB[@]}" exec-out cat "$path" </dev/null 2>/dev/null > "$tmpapk"
+    [ -s "$tmpapk" ] || { rm -f "$tmpapk"; continue; }
+    TRK_TOTAL=$((TRK_TOTAL+1))
+    line="$(python3 "$SCRIPT_DIR/scan-trackers.py" "$RULES" "$pkg" "$tmpapk" 2>/dev/null | head -n 1)"
+    rm -f "$tmpapk"
+    if [ -n "$line" ]; then
+      TRK_HITS=$((TRK_HITS+1))
+      echo "  [注意] ${line%%$'\t'*}: ${line#*$'\t'}"
+    fi
+  done < <(sh_ pm list packages -3 | sed 's/^package://')
+  if [ "$TRK_HITS" -eq 0 ]; then
+    echo "  [正常] 已扫描用户区启用应用 $TRK_TOTAL 个, 未发现追踪器特征"
+  else
+    echo "  已扫描用户区启用应用 $TRK_TOTAL 个, 其中 $TRK_HITS 个命中追踪器特征(不等于恶意, 自行确认)"
+  fi
+  echo "  说明: 特征来自 Exodus Privacy 规则 trackers; 命中表示内嵌对应统计/广告/崩溃上报 SDK"
 fi
 echo
 

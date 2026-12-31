@@ -2,7 +2,7 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     package="org.sf01.hnr320t.secscan">
 
-    <uses-sdk android:minSdkVersion="29" android:targetSdkVersion="29" />
+    <uses-sdk android:minSdkVersion="28" android:targetSdkVersion="29" />
 
     <application
         android:label="手机安全自检"

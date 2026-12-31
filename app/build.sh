@@ -24,13 +24,13 @@ cp "$RULES_SRC" ../web/rules.json
   -I "$PLATFORM_JAR" \
   --manifest AndroidManifest.xml \
   -A build/assets \
-  --min-sdk-version 29 --target-sdk-version 29
+  --min-sdk-version 28 --target-sdk-version 29
 
 ECJ="$SDK/tools/ecj.jar"
 java -jar "$ECJ" -source 8 -target 8 -nowarn -proc:none \
   -classpath "$PLATFORM_JAR" -d build/classes $(find src -name '*.java')
 
-"$D8" --release --lib "$PLATFORM_JAR" --min-api 29 \
+"$D8" --release --lib "$PLATFORM_JAR" --min-api 28 \
   --output build/dex $(find build/classes -name '*.class')
 
 (cd build/dex && zip -q -j ../app-unsigned.apk classes.dex)

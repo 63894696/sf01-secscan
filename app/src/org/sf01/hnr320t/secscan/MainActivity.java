@@ -33,7 +33,13 @@ import java.io.FileInputStream;
 import java.io.InputStream;
 import java.security.MessageDigest;
 import java.util.ArrayList;
+import java.util.Iterator;
 import java.util.List;
+import java.util.Set;
+import java.util.TreeSet;
+import java.util.Enumeration;
+import java.util.zip.ZipEntry;
+import java.util.zip.ZipFile;
 
 public class MainActivity extends Activity {
 
@@ -81,7 +87,7 @@ public class MainActivity extends Activity {
         root.addView(title);
 
         TextView sub = new TextView(this);
-        sub.setText("只读扫描: 不修改任何系统设置. 重点检查监听器, 无障碍, 桌面, 输入法, 设备管理员, 定位权限和规则中的关注应用. 应用来源不作为安全判断依据: 应用商店不等于安全, 本工具只看设备当前状态.");
+        sub.setText("只读扫描: 不修改任何系统设置. 重点检查监听器, 无障碍, 桌面, 输入法, 设备管理员, 定位权限, 危险权限和规则中的关注应用. 应用来源不作为安全判断依据: 应用商店不等于安全, 本工具只看设备当前状态.");
         sub.setTextSize(13);
         sub.setTextColor(Color.rgb(100, 110, 125));
         LinearLayout.LayoutParams subLp = new LinearLayout.LayoutParams(
@@ -208,7 +214,42 @@ public class MainActivity extends Activity {
         return expect.equalsIgnoreCase(value == null ? "" : value);
     }
 
+    private boolean scanning = false;
+
     private void runScan() {
+        if (scanning) return;
+        scanning = true;
+        summaryView.setText("扫描中...");
+        summaryView.setTextColor(Color.rgb(45, 90, 150));
+        listContainer.removeAllViews();
+        new Thread(new Runnable() {
+            @Override
+            public void run() {
+                final List<Finding> findings;
+                try {
+                    findings = collectFindings();
+                } catch (Throwable t) {
+                    scanning = false;
+                    runOnUiThread(new Runnable() {
+                        @Override
+                        public void run() {
+                            summaryView.setText("扫描出错");
+                        }
+                    });
+                    return;
+                }
+                scanning = false;
+                runOnUiThread(new Runnable() {
+                    @Override
+                    public void run() {
+                        show(findings);
+                    }
+                });
+            }
+        }).start();
+    }
+
+    private List<Finding> collectFindings() {
         final List<Finding> findings = new ArrayList<Finding>();
         final Context ctx = getApplicationContext();
         final PackageManager pm = ctx.getPackageManager();
@@ -426,6 +467,29 @@ public class MainActivity extends Activity {
         int tpLevel = suspCount > 0 ? BAD : (confirmCount > 0 ? WARN : OK);
         findings.add(f(tpLevel, "第三方应用检查", tpDetail.toString()));
 
+        // 5b. 危险权限审计 (只读, 仅用户区应用)
+        StringBuilder permSb = new StringBuilder();
+        int permApps = 0;
+        for (ApplicationInfo ai : installed) {
+            if ((ai.flags & ApplicationInfo.FLAG_SYSTEM) != 0) continue;
+            if (!ai.enabled) continue;
+            String sp = sensitivePerms(ctx, ai.packageName);
+            if (sp.length() == 0) continue;
+            permApps++;
+            permSb.append("- ").append(String.valueOf(pm.getApplicationLabel(ai)))
+                    .append(" (").append(ai.packageName).append("): ").append(sp).append("\n");
+        }
+        String permDetail;
+        if (permApps == 0) {
+            permDetail = "未发现用户区启用应用已获麦克风, 相机, 短信, 通讯录, 后台位置权限.";
+        } else {
+            permDetail = "已检查用户区启用应用 " + thirdEnabled + " 个, 其中 " + permApps
+                    + " 个已获以下敏感权限(需你逐个确认是否必要):\n\n"
+                    + permSb.toString().trim()
+                    + "\n\n说明: 只列用户区应用(不含系统分区预装). 短信=读短信/收短信/发短信/收彩信; 通讯录=读/写联系人; 后台位置=退到后台仍能定位. 可在系统设置或 adb 撤销权限.";
+        }
+        findings.add(f(permApps > 0 ? WARN : OK, "危险权限审计", permDetail));
+
         // 6. 规则中的关注应用
         if (profile == null) {
             findings.add(f(INFO, "关注应用", "未匹配厂商规则, 无关注应用清单."));
@@ -553,6 +617,149 @@ public class MainActivity extends Activity {
             findings.add(f(level, "监控软件名单(Echap)", detail.toString()));
         }
 
+        // 7b. 追踪器特征 (Exodus Privacy)
+        JSONObject trkRules = rules != null ? rules.optJSONObject("trackers") : null;
+        JSONObject trkSigs = trkRules != null ? trkRules.optJSONObject("signatures") : null;
+        if (trkSigs == null || trkSigs.length() == 0) {
+            findings.add(f(INFO, "追踪器特征(Exodus)", "规则未包含追踪器特征, 跳过."));
+        } else {
+            final List<String> trkNames = new ArrayList<String>();
+            final List<String> trkCats = new ArrayList<String>();
+            List<AcNode> nodes = new ArrayList<AcNode>();
+            nodes.add(new AcNode());
+            Iterator<String> kit = trkSigs.keys();
+            while (kit.hasNext()) {
+                String tname = kit.next();
+                JSONObject to = trkSigs.optJSONObject(tname);
+                if (to == null) continue;
+                String code = to.optString("code", "");
+                if (code.length() == 0) continue;
+                StringBuilder cats = new StringBuilder();
+                JSONArray ca = to.optJSONArray("categories");
+                if (ca != null) {
+                    for (int i = 0; i < ca.length(); i++) {
+                        String c = ca.optString(i, "");
+                        if (c.length() > 0) {
+                            if (cats.length() > 0) cats.append(", ");
+                            cats.append(c);
+                        }
+                    }
+                }
+                int tidx = trkNames.size();
+                trkNames.add(tname);
+                trkCats.add(cats.toString());
+                String[] alts = code.split("\\|");
+                for (String alt : alts) {
+                    alt = alt.trim();
+                    if (alt.startsWith(".")) alt = alt.substring(1);
+                    if (alt.length() < 4) continue;
+                    addTrackerNeedle(nodes, alt, tidx);
+                    if (alt.indexOf('.') >= 0) addTrackerNeedle(nodes, alt.replace('.', '/'), tidx);
+                }
+            }
+            buildTrackerFail(nodes);
+            final TrackerAutomaton automaton = buildTrackerAutomaton(nodes);
+            int trkApps = 0;
+            final List<ApplicationInfo> trkList = new ArrayList<ApplicationInfo>();
+            for (ApplicationInfo ai : installed) {
+                if ((ai.flags & ApplicationInfo.FLAG_SYSTEM) != 0) continue;
+                if (!ai.enabled) continue;
+                if (ai.packageName.equals(getPackageName())) continue;
+                trkList.add(ai);
+            }
+            final int trkEnabled = trkList.size();
+            final String[] trkLines = new String[trkEnabled];
+            final java.util.concurrent.atomic.AtomicInteger trkNext = new java.util.concurrent.atomic.AtomicInteger(0);
+            int nThreads = Math.min(4, Math.max(1, trkEnabled));
+            Thread[] workers = new Thread[nThreads];
+            for (int w = 0; w < nThreads; w++) {
+                workers[w] = new Thread(new Runnable() {
+                    @Override
+                    public void run() {
+                        int idx;
+                        while ((idx = trkNext.getAndIncrement()) < trkEnabled) {
+                            ApplicationInfo ai = trkList.get(idx);
+                            Set<Integer> found = new TreeSet<Integer>();
+                            scanApkTrackers(ai, automaton, found);
+                            if (found.isEmpty()) continue;
+                            StringBuilder names = new StringBuilder();
+                            for (Integer ti : found) {
+                                if (names.length() > 0) names.append(", ");
+                                names.append(trkNames.get(ti));
+                                if (trkCats.get(ti).length() > 0) names.append(" (").append(trkCats.get(ti)).append(")");
+                            }
+                            trkLines[idx] = "- " + String.valueOf(pm.getApplicationLabel(ai))
+                                    + " (" + ai.packageName + "): " + names;
+                        }
+                    }
+                });
+                workers[w].start();
+            }
+            for (int w = 0; w < nThreads; w++) {
+                try {
+                    workers[w].join();
+                } catch (InterruptedException ignore) {
+                }
+            }
+            StringBuilder trkSb = new StringBuilder();
+            for (int i = 0; i < trkEnabled; i++) {
+                if (trkLines[i] == null) continue;
+                trkApps++;
+                trkSb.append(trkLines[i]).append("\n");
+            }
+            String trkDetail;
+            if (trkApps == 0) {
+                trkDetail = "已扫描用户区启用应用 " + trkEnabled + " 个, 未发现规则中的追踪器特征.";
+            } else {
+                trkDetail = "已扫描用户区启用应用 " + trkEnabled + " 个, 其中 " + trkApps
+                        + " 个命中追踪器特征(内含统计/广告/崩溃上报 SDK):\n\n" + trkSb.toString().trim()
+                        + "\n\n说明: 命中表示应用内嵌对应 SDK, 不等于恶意. 特征来自 Exodus Privacy, 共 "
+                        + trkNames.size() + " 个. 如不需要该应用, 可卸载或换用同类开源应用.";
+            }
+            findings.add(f(trkApps > 0 ? WARN : OK, "追踪器特征(Exodus)", trkDetail));
+        }
+
+        // 7c. 签名核对 (规则 common.signerPins)
+        JSONObject commonForPin = rules != null ? rules.optJSONObject("common") : null;
+        JSONArray pins = commonForPin != null ? commonForPin.optJSONArray("signerPins") : null;
+        if (pins == null || pins.length() == 0) {
+            findings.add(f(INFO, "签名核对", "规则未配置签名指纹, 跳过."));
+        } else {
+            StringBuilder pinSb = new StringBuilder();
+            int pinBad = 0;
+            int pinOk = 0;
+            for (int i = 0; i < pins.length(); i++) {
+                JSONObject po = pins.optJSONObject(i);
+                if (po == null) continue;
+                String pkg = po.optString("pkg", "");
+                String name = po.optString("name", pkg);
+                String expect = po.optString("sha256", "").toUpperCase();
+                if (pkg.length() == 0 || expect.length() == 0) continue;
+                ApplicationInfo ai;
+                try {
+                    ai = pm.getApplicationInfo(pkg, 0);
+                } catch (PackageManager.NameNotFoundException e) {
+                    ai = null;
+                }
+                if (ai == null) {
+                    pinSb.append("- ").append(name).append(" (").append(pkg).append("): 未安装\n");
+                    continue;
+                }
+                List<String> got = certSha256s(pm, ai);
+                if (got.contains(expect)) {
+                    pinOk++;
+                    pinSb.append("- ").append(name).append(" (").append(pkg).append("): 签名符合\n");
+                } else {
+                    pinBad++;
+                    pinSb.append("- ").append(name).append(" (").append(pkg).append("): 签名不符! 当前 ")
+                            .append(got.isEmpty() ? "无法读取" : got).append(", 期望 ").append(expect).append("\n");
+                }
+            }
+            int pinLevel = pinBad > 0 ? BAD : (pinOk > 0 ? OK : INFO);
+            findings.add(f(pinLevel, "签名核对", pinSb.toString().trim()
+                    + "\n\n说明: 核对已安装应用签名证书的 SHA-256 是否与规则一致. 不符可能表示应用被替换或并非官方版本."));
+        }
+
         // 7. 设备管理员
         DevicePolicyManager dpm = (DevicePolicyManager) ctx.getSystemService(Context.DEVICE_POLICY_SERVICE);
         java.util.List<ComponentName> admins = dpm != null ? dpm.getActiveAdmins() : null;
@@ -600,7 +807,7 @@ public class MainActivity extends Activity {
             findings.add(f(INFO, "替换参考与获取渠道", rp.toString().trim()));
         }
 
-        show(findings);
+        return findings;
     }
 
     private java.util.Set<String> parsePkgSet(String value) {
@@ -660,6 +867,30 @@ public class MainActivity extends Activity {
             }
         }
         return granted.length() == 0 ? "未授予" : granted.toString();
+    }
+
+    private boolean hasAnyPerm(PackageManager pm, String pkg, String[] perms) {
+        for (String p : perms) {
+            if (PackageManager.PERMISSION_GRANTED == pm.checkPermission(p, pkg)) return true;
+        }
+        return false;
+    }
+
+    private String sensitivePerms(Context ctx, String pkg) {
+        PackageManager pm = ctx.getPackageManager();
+        StringBuilder sb = new StringBuilder();
+        if (hasAnyPerm(pm, pkg, new String[]{android.Manifest.permission.RECORD_AUDIO})) appendItem(sb, "麦克风");
+        if (hasAnyPerm(pm, pkg, new String[]{android.Manifest.permission.CAMERA})) appendItem(sb, "相机");
+        if (hasAnyPerm(pm, pkg, new String[]{
+                android.Manifest.permission.READ_SMS,
+                android.Manifest.permission.RECEIVE_SMS,
+                android.Manifest.permission.SEND_SMS,
+                android.Manifest.permission.RECEIVE_MMS})) appendItem(sb, "短信");
+        if (hasAnyPerm(pm, pkg, new String[]{
+                android.Manifest.permission.READ_CONTACTS,
+                android.Manifest.permission.WRITE_CONTACTS})) appendItem(sb, "通讯录");
+        if (hasAnyPerm(pm, pkg, new String[]{android.Manifest.permission.ACCESS_BACKGROUND_LOCATION})) appendItem(sb, "后台位置");
+        return sb.toString();
     }
 
     private boolean isAppEnabled(PackageManager pm, String pkg) {
@@ -801,7 +1032,8 @@ public class MainActivity extends Activity {
     private List<String> certSha1s(PackageManager pm, ApplicationInfo ai) {
         List<String> out = new ArrayList<String>();
         try {
-            PackageInfo pi = pm.getPackageInfo(ai.packageName, PackageManager.GET_SIGNING_CERTIFICATES);
+            PackageInfo pi = pm.getPackageInfo(ai.packageName,
+                    PackageManager.GET_SIGNING_CERTIFICATES | PackageManager.GET_SIGNATURES);
             Signature[] sigs = null;
             if (Build.VERSION.SDK_INT >= 28 && pi.signingInfo != null) {
                 sigs = pi.signingInfo.getApkContentsSigners();
@@ -812,6 +1044,190 @@ public class MainActivity extends Activity {
                 for (Signature s : sigs) {
                     try {
                         MessageDigest md = MessageDigest.getInstance("SHA-1");
+                        byte[] d = md.digest(s.toByteArray());
+                        StringBuilder sb = new StringBuilder();
+                        for (byte b : d) sb.append(String.format("%02X", b));
+                        out.add(sb.toString());
+                    } catch (Exception ignore) {
+                    }
+                }
+            }
+        } catch (Exception ignore) {
+        }
+        return out;
+    }
+
+    private static class AcNode {
+        int[] next = new int[128];
+        int fail = 0;
+        List<Integer> out;
+    }
+
+    private void addTrackerNeedle(List<AcNode> nodes, String lit, int tidx) {
+        byte[] b;
+        try {
+            b = lit.getBytes("UTF-8");
+        } catch (Exception e) {
+            return;
+        }
+        int cur = 0;
+        for (byte x : b) {
+            int c = x & 0xff;
+            if (c >= 128) return;
+            int nxt = nodes.get(cur).next[c];
+            if (nxt == 0) {
+                nxt = nodes.size();
+                nodes.get(cur).next[c] = nxt;
+                nodes.add(new AcNode());
+            }
+            cur = nxt;
+        }
+        AcNode end = nodes.get(cur);
+        if (end.out == null) end.out = new ArrayList<Integer>();
+        if (!end.out.contains(Integer.valueOf(tidx))) end.out.add(Integer.valueOf(tidx));
+    }
+
+    private void buildTrackerFail(List<AcNode> nodes) {
+        java.util.ArrayDeque<Integer> q = new java.util.ArrayDeque<Integer>();
+        AcNode root = nodes.get(0);
+        for (int c = 0; c < 128; c++) {
+            int v = root.next[c];
+            if (v != 0) {
+                nodes.get(v).fail = 0;
+                q.add(Integer.valueOf(v));
+            }
+        }
+        while (!q.isEmpty()) {
+            int u = q.poll().intValue();
+            AcNode nu = nodes.get(u);
+            AcNode fu = nodes.get(nu.fail);
+            if (fu.out != null) {
+                if (nu.out == null) nu.out = new ArrayList<Integer>();
+                nu.out.addAll(fu.out);
+            }
+            for (int c = 0; c < 128; c++) {
+                int v = nu.next[c];
+                if (v != 0) {
+                    nodes.get(v).fail = fu.next[c];
+                    q.add(Integer.valueOf(v));
+                }
+            }
+        }
+    }
+
+    private static class TrackerAutomaton {
+        int[] trans;
+        int[][] outs;
+    }
+
+    private TrackerAutomaton buildTrackerAutomaton(List<AcNode> nodes) {
+        int n = nodes.size();
+        TrackerAutomaton a = new TrackerAutomaton();
+        a.trans = new int[n * 128];
+        a.outs = new int[n][];
+        int[] fail = new int[n];
+        for (int i = 0; i < n; i++) {
+            AcNode nd = nodes.get(i);
+            fail[i] = nd.fail;
+            if (nd.out != null && !nd.out.isEmpty()) {
+                int[] arr = new int[nd.out.size()];
+                for (int k = 0; k < arr.length; k++) arr[k] = nd.out.get(k).intValue();
+                a.outs[i] = arr;
+            }
+        }
+        AcNode root = nodes.get(0);
+        java.util.ArrayDeque<Integer> q = new java.util.ArrayDeque<Integer>();
+        for (int c = 0; c < 128; c++) {
+            int v = root.next[c];
+            if (v != 0) {
+                a.trans[c] = v;
+                q.add(Integer.valueOf(v));
+            }
+        }
+        while (!q.isEmpty()) {
+            int u = q.poll().intValue();
+            AcNode nu = nodes.get(u);
+            int base = u * 128;
+            int fbase = fail[u] * 128;
+            for (int c = 0; c < 128; c++) {
+                int v = nu.next[c];
+                if (v != 0) {
+                    a.trans[base + c] = v;
+                    q.add(Integer.valueOf(v));
+                } else {
+                    a.trans[base + c] = a.trans[fbase + c];
+                }
+            }
+        }
+        return a;
+    }
+
+    private void scanStreamForTrackers(InputStream in, TrackerAutomaton a, Set<Integer> found) throws Exception {
+        int[] trans = a.trans;
+        int[][] outs = a.outs;
+        int state = 0;
+        byte[] buf = new byte[65536];
+        int n;
+        while ((n = in.read(buf)) > 0) {
+            for (int i = 0; i < n; i++) {
+                int c = buf[i] & 0xff;
+                if (c >= 128) {
+                    state = 0;
+                    continue;
+                }
+                state = trans[state * 128 + c];
+                int[] o = outs[state];
+                if (o != null) {
+                    for (int k = 0; k < o.length; k++) found.add(o[k]);
+                }
+            }
+        }
+    }
+
+    private void scanApkTrackers(ApplicationInfo ai, TrackerAutomaton automaton, Set<Integer> found) {
+        List<String> paths = new ArrayList<String>();
+        if (ai.sourceDir != null) paths.add(ai.sourceDir);
+        if (ai.splitSourceDirs != null) {
+            for (String s : ai.splitSourceDirs) if (s != null) paths.add(s);
+        }
+        for (String path : paths) {
+            ZipFile zf = null;
+            try {
+                zf = new ZipFile(path);
+                Enumeration<? extends ZipEntry> en = zf.entries();
+                while (en.hasMoreElements()) {
+                    ZipEntry ze = en.nextElement();
+                    String name = ze.getName();
+                    if (!(name.startsWith("classes") && name.endsWith(".dex"))) continue;
+                    InputStream in = zf.getInputStream(ze);
+                    try {
+                        scanStreamForTrackers(in, automaton, found);
+                    } finally {
+                        in.close();
+                    }
+                }
+            } catch (Throwable ignore) {
+            } finally {
+                if (zf != null) { try { zf.close(); } catch (Exception ignore) {} }
+            }
+        }
+    }
+
+    private List<String> certSha256s(PackageManager pm, ApplicationInfo ai) {
+        List<String> out = new ArrayList<String>();
+        try {
+            PackageInfo pi = pm.getPackageInfo(ai.packageName,
+                    PackageManager.GET_SIGNING_CERTIFICATES | PackageManager.GET_SIGNATURES);
+            Signature[] sigs = null;
+            if (Build.VERSION.SDK_INT >= 28 && pi.signingInfo != null) {
+                sigs = pi.signingInfo.getApkContentsSigners();
+                if (sigs == null) sigs = pi.signingInfo.getSigningCertificateHistory();
+            }
+            if (sigs == null) sigs = pi.signatures;
+            if (sigs != null) {
+                for (Signature s : sigs) {
+                    try {
+                        MessageDigest md = MessageDigest.getInstance("SHA-256");
                         byte[] d = md.digest(s.toByteArray());
                         StringBuilder sb = new StringBuilder();
                         for (byte b : d) sb.append(String.format("%02X", b));
