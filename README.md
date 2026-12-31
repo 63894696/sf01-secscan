@@ -1,6 +1,6 @@
 # 手机安全自检 (sf01-secscan)
 
-面向 Android 10 设备的规则驱动只读安全扫描工具. 不修改任何系统设置, 不申请网络权限.
+面向 Android 9+ 设备的规则驱动只读安全扫描工具. 不修改任何系统设置, 不申请网络权限.
 
 ## 原则
 
@@ -13,13 +13,15 @@
 
 | 路径 | 内容 |
 | --- | --- |
-| `app/` | Android 扫描 App 源码和构建脚本 (无 Gradle, 用 aapt2/d8/apksigner) |
+| `app/` | Android 扫描 App 源码, 图标资源和构建脚本 (无 Gradle, 用 aapt2/d8/apksigner) |
 | `rules/rules.json` | 唯一规则源: 桌面/输入法白名单, 关注应用, Echap 监控软件名单(包名+证书指纹), 替换参考 |
 | `web/` | 引导和规则静态页面, 读取 `rules.json` |
-| `dist/secscan.apk` | 构建产物 (已签名, min/target SDK 29) |
+| `dist/secscan.apk` | 构建产物 (已签名, min SDK 28 / target SDK 29) |
+| `dist/icon-1024.png` | 应用图标 (1024px, 由项目图标源图导出) |
 | `tools/fix-adb.sh` | PC 侧 adb 修复脚本 (默认只读, `--apply` 逐项确认后执行修复) |
 | `tools/import-echap.py`, `tools/import-exodus-trackers.py` | 同步 Echap 名单 / Exodus 追踪器特征到规则 |
-| `tools/scan-trackers.py` | 按规则扫描单个 APK 的追踪器特征 (供 fix-adb.sh 调用) |
+| `tools/device-scanner/`, `tools/device-scanner.dex`, `tools/build-device-scanner.sh` | 设备端追踪器扫描器 (fix-adb.sh --trackers 推到设备运行) |
+| `tools/scan-trackers.py` | 本地按规则扫描单个 APK 的追踪器特征 (离线备用) |
 
 ## PC 侧 adb 修复
 
@@ -47,7 +49,8 @@
 强停进程, 设默认桌面, 设默认输入法并禁用非白名单输入法. 只读检查还包括 Echap 监控软件名单
 (包名; 加 `--certs` 时深入检查证书指纹) 和危险权限审计 (用户区应用已授予的麦克风, 相机,
 短信, 通讯录, 后台位置权限; 只读, 不自动撤销). 加 `--certs` 还会按规则 `common.signerPins` 核对
-已安装应用签名证书 SHA-256; 加 `--trackers` 按 Exodus Privacy 特征扫描 APK 内嵌追踪器.
+已安装应用签名证书 SHA-256; 加 `--trackers` 把轻量扫描器推到设备端按 Exodus Privacy 特征扫描
+用户区 APK 内嵌追踪器 (不拉取 APK, 约 20 秒).
 规则读取 `rules/rules.json`, 设备不匹配规则时只做通用检查.
 
 ## 构建
@@ -56,7 +59,8 @@
 cd app && ./build.sh
 ```
 
-构建时会把 `rules/rules.json` 复制到 App 资源和 `web/rules.json`, 并输出 `dist/secscan.apk`.
+构建时会把 `rules/rules.json`, `app/assets/icon.png` 复制到 App 资源, 把 `rules/rules.json` 复制到
+`web/rules.json`, 编译 `app/res/` 图标资源, 并输出 `dist/secscan.apk`.
 签名密钥 `app/secscan.keystore` 不入库. 重新构建并用不同密钥签名时, 需先卸载旧版.
 
 ## 规则同步

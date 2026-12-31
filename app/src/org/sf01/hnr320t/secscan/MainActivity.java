@@ -10,6 +10,7 @@ import android.content.pm.PackageInfo;
 import android.content.pm.PackageManager;
 import android.content.pm.Signature;
 import android.content.pm.ResolveInfo;
+import android.graphics.BitmapFactory;
 import android.graphics.Color;
 import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
@@ -17,9 +18,11 @@ import android.os.Build;
 import android.os.Bundle;
 import android.provider.Settings;
 import android.text.TextUtils;
+import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
 import android.widget.Button;
+import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
 import android.widget.TextView;
@@ -72,27 +75,61 @@ public class MainActivity extends Activity {
 
         ScrollView scroll = new ScrollView(this);
         scroll.setFillViewport(true);
-        scroll.setBackgroundColor(Color.rgb(245, 247, 250));
+        scroll.setBackgroundColor(Color.rgb(242, 245, 249));
 
         LinearLayout root = new LinearLayout(this);
         root.setOrientation(LinearLayout.VERTICAL);
         int p = dp(16);
-        root.setPadding(p, dp(28), p, p);
+        root.setPadding(p, dp(24), p, dp(20));
+
+        // 顶部: 应用图标 + 标题
+        LinearLayout hero = new LinearLayout(this);
+        hero.setOrientation(LinearLayout.HORIZONTAL);
+        hero.setGravity(Gravity.CENTER_VERTICAL);
+
+        ImageView icon = new ImageView(this);
+        try {
+            icon.setImageBitmap(BitmapFactory.decodeStream(getAssets().open("icon.png")));
+        } catch (Throwable ignore) {
+        }
+        LinearLayout.LayoutParams iconLp = new LinearLayout.LayoutParams(dp(56), dp(56));
+        icon.setLayoutParams(iconLp);
+        hero.addView(icon);
+
+        LinearLayout titleBox = new LinearLayout(this);
+        titleBox.setOrientation(LinearLayout.VERTICAL);
+        LinearLayout.LayoutParams tbLp = new LinearLayout.LayoutParams(
+                0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+        tbLp.leftMargin = dp(12);
+        titleBox.setLayoutParams(tbLp);
 
         TextView title = new TextView(this);
         title.setText("手机安全自检");
-        title.setTextSize(24);
+        title.setTextSize(22);
         title.setTypeface(Typeface.DEFAULT_BOLD);
-        title.setTextColor(Color.rgb(20, 30, 45));
-        root.addView(title);
+        title.setTextColor(Color.rgb(15, 23, 42));
+        titleBox.addView(title);
+
+        TextView tag = new TextView(this);
+        tag.setText("只读扫描 · 不修改系统");
+        tag.setTextSize(12);
+        tag.setTextColor(Color.rgb(15, 118, 110));
+        LinearLayout.LayoutParams tagLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        tagLp.topMargin = dp(2);
+        tag.setLayoutParams(tagLp);
+        titleBox.addView(tag);
+        hero.addView(titleBox);
+        root.addView(hero);
 
         TextView sub = new TextView(this);
-        sub.setText("只读扫描: 不修改任何系统设置. 重点检查监听器, 无障碍, 桌面, 输入法, 设备管理员, 定位权限, 危险权限和规则中的关注应用. 应用来源不作为安全判断依据: 应用商店不等于安全, 本工具只看设备当前状态.");
+        sub.setText("检查监听器, 无障碍, 桌面, 输入法, 设备管理员, 定位, 危险权限, 监控名单, 追踪器特征与签名. 只读查看当前状态, 应用来源不作为安全判断依据.");
         sub.setTextSize(13);
-        sub.setTextColor(Color.rgb(100, 110, 125));
+        sub.setTextColor(Color.rgb(100, 116, 139));
+        sub.setLineSpacing(dp(2), 1f);
         LinearLayout.LayoutParams subLp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        subLp.topMargin = dp(6);
+        subLp.topMargin = dp(12);
         sub.setLayoutParams(subLp);
         root.addView(sub);
 
@@ -100,8 +137,16 @@ public class MainActivity extends Activity {
         btn.setText("开始扫描");
         btn.setAllCaps(false);
         btn.setTextSize(16);
+        btn.setTextColor(Color.WHITE);
+        btn.setTypeface(Typeface.DEFAULT_BOLD);
+        GradientDrawable btnBg = new GradientDrawable(
+                GradientDrawable.Orientation.LEFT_RIGHT,
+                new int[]{Color.rgb(15, 118, 110), Color.rgb(29, 78, 216)});
+        btnBg.setCornerRadius(dp(14));
+        btn.setBackground(btnBg);
+        if (Build.VERSION.SDK_INT >= 21) btn.setElevation(dp(2));
         LinearLayout.LayoutParams btnLp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, dp(52));
+                ViewGroup.LayoutParams.MATCH_PARENT, dp(50));
         btnLp.topMargin = dp(16);
         btn.setLayoutParams(btnLp);
         btn.setOnClickListener(new View.OnClickListener() {
@@ -113,11 +158,14 @@ public class MainActivity extends Activity {
         root.addView(btn);
 
         summaryView = new TextView(this);
-        summaryView.setTextSize(15);
+        summaryView.setTextSize(14);
         summaryView.setTypeface(Typeface.DEFAULT_BOLD);
+        summaryView.setPadding(dp(14), dp(12), dp(14), dp(12));
+        summaryView.setBackground(makeRoundedBg(Color.rgb(239, 246, 255), dp(12), Color.rgb(191, 219, 254)));
+        summaryView.setTextColor(Color.rgb(29, 78, 216));
         LinearLayout.LayoutParams sumLp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        sumLp.topMargin = dp(16);
+        sumLp.topMargin = dp(14);
         summaryView.setLayoutParams(sumLp);
         root.addView(summaryView);
 
@@ -128,10 +176,11 @@ public class MainActivity extends Activity {
         TextView foot = new TextView(this);
         foot.setText("本应用只读, 不执行修复. 如需禁用应用, 清空监听器, 强停进程, 请到项目仓库下载 PC 侧 adb 工具 tools/fix-adb.sh: https://github.com/63894696/sf01-secscan");
         foot.setTextSize(12);
-        foot.setTextColor(Color.rgb(120, 130, 145));
+        foot.setTextColor(Color.rgb(148, 163, 184));
+        foot.setLineSpacing(dp(2), 1f);
         LinearLayout.LayoutParams footLp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        footLp.topMargin = dp(16);
+        footLp.topMargin = dp(18);
         foot.setLayoutParams(footLp);
         root.addView(foot);
 
@@ -220,7 +269,8 @@ public class MainActivity extends Activity {
         if (scanning) return;
         scanning = true;
         summaryView.setText("扫描中...");
-        summaryView.setTextColor(Color.rgb(45, 90, 150));
+        summaryView.setTextColor(Color.rgb(29, 78, 216));
+        summaryView.setBackground(makeRoundedBg(Color.rgb(239, 246, 255), dp(12), Color.rgb(191, 219, 254)));
         listContainer.removeAllViews();
         new Thread(new Runnable() {
             @Override
@@ -930,43 +980,75 @@ public class MainActivity extends Activity {
         String infoSuffix = info > 0 ? ", " + info + " 项说明" : "";
         if (bad > 0) {
             summaryView.setText("发现 " + bad + " 项风险, " + warn + " 项注意, " + ok + " 项正常" + infoSuffix);
-            summaryView.setTextColor(Color.rgb(190, 30, 30));
+            summaryView.setTextColor(Color.rgb(185, 28, 28));
+            summaryView.setBackground(makeRoundedBg(Color.rgb(254, 242, 242), dp(12), Color.rgb(252, 165, 165)));
         } else if (warn > 0) {
             summaryView.setText("没有高风险项; " + warn + " 项注意, " + ok + " 项正常" + infoSuffix);
-            summaryView.setTextColor(Color.rgb(180, 105, 0));
+            summaryView.setTextColor(Color.rgb(180, 83, 9));
+            summaryView.setBackground(makeRoundedBg(Color.rgb(255, 251, 235), dp(12), Color.rgb(252, 211, 77)));
         } else {
             summaryView.setText("全部 " + ok + " 项正常" + infoSuffix);
-            summaryView.setTextColor(Color.rgb(20, 120, 60));
+            summaryView.setTextColor(Color.rgb(21, 128, 61));
+            summaryView.setBackground(makeRoundedBg(Color.rgb(240, 253, 244), dp(12), Color.rgb(134, 239, 172)));
         }
 
         for (Finding x : findings) {
             LinearLayout card = new LinearLayout(this);
             card.setOrientation(LinearLayout.VERTICAL);
             card.setBackground(makeCardBg(x.level));
-            card.setPadding(dp(14), dp(12), dp(14), dp(12));
+            card.setPadding(dp(14), dp(12), dp(14), dp(14));
             LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
                     ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
             lp.topMargin = dp(10);
             card.setLayoutParams(lp);
+            if (Build.VERSION.SDK_INT >= 21) card.setElevation(dp(1));
+
+            LinearLayout head = new LinearLayout(this);
+            head.setOrientation(LinearLayout.HORIZONTAL);
+            head.setGravity(Gravity.CENTER_VERTICAL);
+
+            View dot = new View(this);
+            GradientDrawable dotBg = new GradientDrawable();
+            dotBg.setShape(GradientDrawable.OVAL);
+            dotBg.setColor(statusColor(x.level));
+            dot.setBackground(dotBg);
+            LinearLayout.LayoutParams dotLp = new LinearLayout.LayoutParams(dp(9), dp(9));
+            dot.setLayoutParams(dotLp);
+            head.addView(dot);
 
             TextView t = new TextView(this);
-            String mark = x.level == BAD ? "[风险] " : (x.level == WARN ? "[注意] " : (x.level == INFO ? "[说明] " : "[正常] "));
-            t.setText(mark + x.title);
-            t.setTextSize(16);
+            t.setText(x.title);
+            t.setTextSize(15.5f);
             t.setTypeface(Typeface.DEFAULT_BOLD);
-            t.setTextColor(x.level == BAD ? Color.rgb(190, 30, 30)
-                    : (x.level == WARN ? Color.rgb(160, 95, 0)
-                    : (x.level == INFO ? Color.rgb(45, 90, 150) : Color.rgb(20, 110, 55))));
-            card.addView(t);
+            t.setTextColor(Color.rgb(15, 23, 42));
+            LinearLayout.LayoutParams tLp = new LinearLayout.LayoutParams(
+                    0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+            tLp.leftMargin = dp(8);
+            t.setLayoutParams(tLp);
+            head.addView(t);
+
+            TextView chip = new TextView(this);
+            String label = x.level == BAD ? "风险" : (x.level == WARN ? "注意" : (x.level == INFO ? "说明" : "正常"));
+            chip.setText(label);
+            chip.setTextSize(11);
+            chip.setTypeface(Typeface.DEFAULT_BOLD);
+            chip.setTextColor(statusColor(x.level));
+            GradientDrawable chipBg = new GradientDrawable();
+            chipBg.setCornerRadius(dp(9));
+            chipBg.setColor(chipTint(x.level));
+            chip.setBackground(chipBg);
+            chip.setPadding(dp(8), dp(2), dp(8), dp(3));
+            head.addView(chip);
+            card.addView(head);
 
             TextView d = new TextView(this);
             d.setText(x.detail);
             d.setTextSize(13);
-            d.setTextColor(Color.rgb(45, 55, 70));
-            d.setLineSpacing(dp(2), 1f);
+            d.setTextColor(Color.rgb(71, 85, 105));
+            d.setLineSpacing(dp(3), 1f);
             LinearLayout.LayoutParams dlp = new LinearLayout.LayoutParams(
                     ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-            dlp.topMargin = dp(6);
+            dlp.topMargin = dp(8);
             d.setLayoutParams(dlp);
             card.addView(d);
 
@@ -974,15 +1056,30 @@ public class MainActivity extends Activity {
         }
     }
 
-    private GradientDrawable makeCardBg(int level) {
+    private int statusColor(int level) {
+        if (level == BAD) return Color.rgb(220, 38, 38);
+        if (level == WARN) return Color.rgb(217, 119, 6);
+        if (level == INFO) return Color.rgb(37, 99, 235);
+        return Color.rgb(22, 163, 74);
+    }
+
+    private int chipTint(int level) {
+        if (level == BAD) return Color.rgb(254, 226, 226);
+        if (level == WARN) return Color.rgb(254, 243, 199);
+        if (level == INFO) return Color.rgb(219, 234, 254);
+        return Color.rgb(220, 252, 231);
+    }
+
+    private GradientDrawable makeRoundedBg(int fill, int radiusPx, int strokeColor) {
         GradientDrawable g = new GradientDrawable();
-        g.setCornerRadius(dp(10));
-        g.setColor(Color.WHITE);
-        int stroke = level == BAD ? Color.rgb(220, 90, 90)
-                : (level == WARN ? Color.rgb(230, 180, 90)
-                : (level == INFO ? Color.rgb(160, 190, 225) : Color.rgb(190, 215, 200)));
-        g.setStroke(dp(1), stroke);
+        g.setCornerRadius(radiusPx);
+        g.setColor(fill);
+        if (strokeColor != 0) g.setStroke(dp(1), strokeColor);
         return g;
+    }
+
+    private GradientDrawable makeCardBg(int level) {
+        return makeRoundedBg(Color.WHITE, dp(14), Color.rgb(226, 232, 240));
     }
 
     private String swTypeLabel(String type) {

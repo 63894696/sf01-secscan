@@ -26,7 +26,7 @@ usage() {
   --device SERIAL  指定设备 (adb -s SERIAL), 默认用唯一连接的设备
   --rules PATH     指定规则文件, 默认 rules/rules.json
   --certs          深入检查证书指纹和规则签名指纹 (拉取用户区 APK, 可能耗时)
-  --trackers       扫描追踪器特征(Exodus Privacy) (拉取用户区 APK, 可能耗时)
+  --trackers       扫描追踪器特征(Exodus Privacy) (推送到设备端扫描, 不拉取 APK)
   -h, --help       显示本帮助
 
 只读检查项: 通知监听器, 无障碍, 监控软件名单(Echap), 关注应用, 危险权限(麦克风/相机/短信/通讯录/后台位置), 默认桌面, 输入法, 定位开关; 加 --certs 核对签名指纹, 加 --trackers 扫描追踪器特征.
@@ -774,28 +774,57 @@ echo
 
 # ---------- 9. 追踪器特征 (Exodus Privacy, 需 --trackers) ----------
 echo "[9/9] 追踪器特征 (Exodus Privacy)"
+SCANNER_DEX="$SCRIPT_DIR/device-scanner.dex"
 if [ "$TRACKERS" -eq 0 ]; then
-  echo "  [说明] 未启用. 加 --trackers 拉取用户区 APK 扫描 (可能耗时)"
+  echo "  [说明] 未启用. 加 --trackers 在设备端扫描用户区应用 (不拉取 APK)"
+elif [ ! -f "$SCANNER_DEX" ]; then
+  echo "  [说明] 缺少 $SCANNER_DEX, 先运行 tools/build-device-scanner.sh"
 else
-  echo "  正在扫描用户区应用 APK (可能耗时)"
+  echo "  正在设备端扫描用户区应用 APK (不拉取 APK, 约 20 秒)"
+  # 特征文件: name<TAB>label<TAB>code
+  python3 - "$RULES" "$TMP/sigs.tsv" <<'PY'
+import json, sys
+rules = json.load(open(sys.argv[1], encoding='utf-8'))
+with open(sys.argv[2], 'w', encoding='utf-8') as f:
+    for name, o in ((rules.get('trackers') or {}).get('signatures') or {}).items():
+        cats = ', '.join(o.get('categories') or [])
+        label = name + (' (' + cats + ')' if cats else '')
+        f.write('%s\t%s\t%s\n' % (name, label, o.get('code', '')))
+PY
+  # 应用列表: pkg<TAB>apk (只含用户区且未禁用)
+  sh_ pm list packages -3 -f > "$TMP/pkgs_f.txt"
+  sh_ pm list packages -d > "$TMP/pkgs_d.txt"
+  python3 - "$TMP/apps.tsv" "$TMP/pkgs_f.txt" "$TMP/pkgs_d.txt" <<'PY'
+import sys
+out_path, all_path, disabled_path = sys.argv[1], sys.argv[2], sys.argv[3]
+disabled = set()
+for l in open(disabled_path, encoding='utf-8').read().splitlines():
+    l = l.strip()
+    if l.startswith('package:'):
+        disabled.add(l[8:])
+with open(out_path, 'w', encoding='utf-8') as f:
+    for l in open(all_path, encoding='utf-8').read().splitlines():
+        l = l.strip()
+        if l.startswith('package:'):
+            l = l[8:]
+        if '=' not in l:
+            continue
+        path, pkg = l.rsplit('=', 1)
+        if not path or not pkg or pkg in disabled:
+            continue
+        f.write('%s\t%s\n' % (pkg, path))
+PY
+  TRK_TOTAL="$(wc -l < "$TMP/apps.tsv" | tr -d ' ')"
+  "${ADB[@]}" push "$SCANNER_DEX" /data/local/tmp/sf01-scanner.dex >/dev/null 2>&1
+  "${ADB[@]}" push "$TMP/sigs.tsv" /data/local/tmp/sf01-sigs.tsv >/dev/null 2>&1
+  "${ADB[@]}" shell "CLASSPATH=/data/local/tmp/sf01-scanner.dex app_process /system/bin org.sf01.scan.DeviceScanner /data/local/tmp/sf01-sigs.tsv" < "$TMP/apps.tsv" 2>/dev/null | tr -d '\r' > "$TMP/trk_hits.txt"
+  sh_ rm -f /data/local/tmp/sf01-scanner.dex /data/local/tmp/sf01-sigs.tsv
   TRK_HITS=0
-  TRK_TOTAL=0
-  while IFS= read -r pkg; do
+  while IFS=$'\t' read -r pkg names; do
     [ -z "$pkg" ] && continue
-    is_disabled "$pkg" && continue
-    path="$(sh_ pm path "$pkg" | sed -n 's/^package://p')"
-    [ -z "$path" ] && continue
-    tmpapk="$TMP/trk.apk"
-    "${ADB[@]}" exec-out cat "$path" </dev/null 2>/dev/null > "$tmpapk"
-    [ -s "$tmpapk" ] || { rm -f "$tmpapk"; continue; }
-    TRK_TOTAL=$((TRK_TOTAL+1))
-    line="$(python3 "$SCRIPT_DIR/scan-trackers.py" "$RULES" "$pkg" "$tmpapk" 2>/dev/null | head -n 1)"
-    rm -f "$tmpapk"
-    if [ -n "$line" ]; then
-      TRK_HITS=$((TRK_HITS+1))
-      echo "  [注意] ${line%%$'\t'*}: ${line#*$'\t'}"
-    fi
-  done < <(sh_ pm list packages -3 | sed 's/^package://')
+    TRK_HITS=$((TRK_HITS+1))
+    echo "  [注意] $pkg: $names"
+  done < "$TMP/trk_hits.txt"
   if [ "$TRK_HITS" -eq 0 ]; then
     echo "  [正常] 已扫描用户区启用应用 $TRK_TOTAL 个, 未发现追踪器特征"
   else

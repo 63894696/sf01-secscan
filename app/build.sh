@@ -17,12 +17,16 @@ test -f "$RULES_SRC"
 rm -rf build
 mkdir -p build/classes build/dex build/assets
 cp "$RULES_SRC" build/assets/rules.json
+[ -f assets/icon.png ] && cp assets/icon.png build/assets/icon.png
 mkdir -p ../web ../dist
 cp "$RULES_SRC" ../web/rules.json
+
+"$AAPT2" compile --dir res -o build/res.zip
 
 "$AAPT2" link -o build/app-unsigned.apk \
   -I "$PLATFORM_JAR" \
   --manifest AndroidManifest.xml \
+  build/res.zip \
   -A build/assets \
   --min-sdk-version 28 --target-sdk-version 29
 
