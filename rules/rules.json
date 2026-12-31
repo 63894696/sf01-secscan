@@ -1,0 +1,28 @@
+{
+  "schema": 1,
+  "updated": "2026-12-31",
+  "common": {
+    "homeWhitelist": [
+      {"pkg": "amirz.rootless.nexuslauncher", "name": "Rootless Pixel Launcher", "note": "开源"},
+      {"pkg": "fr.neamar.kiss", "name": "KISS Launcher", "note": "备用开源桌面"}
+    ],
+    "imeWhitelist": ["com.lingxi.ime"]
+  },
+  "profiles": [
+    {
+      "id": "hisense-hnr320t-a10",
+      "name": "海信 HNR320T / Android 10",
+      "match": {"brand": "Hisense", "model": "HNR320T", "release": "10"},
+      "watch": [
+        {"pkg": "com.hmct.vision", "label": "海信 Vision 原桌面"},
+        {"pkg": "com.hmct.secretlauncher", "label": "海信 SecretLauncher"},
+        {"pkg": "com.tencent.android.location", "label": "腾讯定位服务", "locationPerms": true},
+        {"pkg": "com.hmct.userexperienceprogram", "label": "用户体验计划(数据收集)"},
+        {"pkg": "com.hmct.semantic.analysis", "label": "语义分析"},
+        {"pkg": "sogou.mobile.explorer.hmct", "label": "搜狗浏览器(海信预装)"},
+        {"pkg": "cmccwm.mobilemusic", "label": "咪咕音乐(预装)"},
+        {"pkg": "com.hisense.hicloud.edca.mobile", "label": "聚好学(含后台定位)", "locationPerms": true}
+      ]
+    }
+  ]
+}

@@ -1,0 +1,649 @@
+package org.sf01.hnr320t.secscan;
+
+import android.app.Activity;
+import android.app.admin.DevicePolicyManager;
+import android.content.ComponentName;
+import android.content.Context;
+import android.content.Intent;
+import android.content.pm.ApplicationInfo;
+import android.content.pm.PackageManager;
+import android.content.pm.ResolveInfo;
+import android.graphics.Color;
+import android.graphics.Typeface;
+import android.graphics.drawable.GradientDrawable;
+import android.os.Build;
+import android.os.Bundle;
+import android.provider.Settings;
+import android.text.TextUtils;
+import android.view.View;
+import android.view.ViewGroup;
+import android.widget.Button;
+import android.widget.LinearLayout;
+import android.widget.ScrollView;
+import android.widget.TextView;
+
+import org.json.JSONArray;
+import org.json.JSONObject;
+
+import java.io.ByteArrayOutputStream;
+import java.io.File;
+import java.io.FileInputStream;
+import java.io.InputStream;
+import java.util.ArrayList;
+import java.util.List;
+
+public class MainActivity extends Activity {
+
+    private static final int OK = 0;
+    private static final int WARN = 1;
+    private static final int BAD = 2;
+    private static final int INFO = 3;
+
+    private static class Finding {
+        int level;
+        String title;
+        String detail;
+    }
+
+    private static class WatchItem {
+        String pkg;
+        String label;
+        boolean locationPerms;
+    }
+
+    private LinearLayout listContainer;
+    private TextView summaryView;
+    private String rulesSource = "内置规则";
+    private String rulesError = null;
+
+    @Override
+    protected void onCreate(Bundle savedInstanceState) {
+        super.onCreate(savedInstanceState);
+
+        ScrollView scroll = new ScrollView(this);
+        scroll.setFillViewport(true);
+        scroll.setBackgroundColor(Color.rgb(245, 247, 250));
+
+        LinearLayout root = new LinearLayout(this);
+        root.setOrientation(LinearLayout.VERTICAL);
+        int p = dp(16);
+        root.setPadding(p, dp(28), p, p);
+
+        TextView title = new TextView(this);
+        title.setText("手机安全自检");
+        title.setTextSize(24);
+        title.setTypeface(Typeface.DEFAULT_BOLD);
+        title.setTextColor(Color.rgb(20, 30, 45));
+        root.addView(title);
+
+        TextView sub = new TextView(this);
+        sub.setText("只读扫描: 不修改任何系统设置. 重点检查监听器, 无障碍, 桌面, 输入法, 设备管理员, 定位权限和规则中的关注应用. 应用来源不作为安全判断依据: 应用商店不等于安全, 本工具只看设备当前状态.");
+        sub.setTextSize(13);
+        sub.setTextColor(Color.rgb(100, 110, 125));
+        LinearLayout.LayoutParams subLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        subLp.topMargin = dp(6);
+        sub.setLayoutParams(subLp);
+        root.addView(sub);
+
+        Button btn = new Button(this);
+        btn.setText("开始扫描");
+        btn.setAllCaps(false);
+        btn.setTextSize(16);
+        LinearLayout.LayoutParams btnLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, dp(52));
+        btnLp.topMargin = dp(16);
+        btn.setLayoutParams(btnLp);
+        btn.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                runScan();
+            }
+        });
+        root.addView(btn);
+
+        summaryView = new TextView(this);
+        summaryView.setTextSize(15);
+        summaryView.setTypeface(Typeface.DEFAULT_BOLD);
+        LinearLayout.LayoutParams sumLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        sumLp.topMargin = dp(16);
+        summaryView.setLayoutParams(sumLp);
+        root.addView(summaryView);
+
+        listContainer = new LinearLayout(this);
+        listContainer.setOrientation(LinearLayout.VERTICAL);
+        root.addView(listContainer);
+
+        TextView foot = new TextView(this);
+        foot.setText("修复操作(禁用应用, 清空监听器, 强停进程)需要 PC 侧 adb 脚本, 本应用不执行.");
+        foot.setTextSize(12);
+        foot.setTextColor(Color.rgb(120, 130, 145));
+        LinearLayout.LayoutParams footLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        footLp.topMargin = dp(16);
+        foot.setLayoutParams(footLp);
+        root.addView(foot);
+
+        scroll.addView(root);
+        setContentView(scroll);
+
+        runScan();
+    }
+
+    private JSONObject loadRules() {
+        rulesSource = "内置规则";
+        rulesError = null;
+        String extErr = null;
+        try {
+            File dir = getExternalFilesDir(null);
+            if (dir != null) {
+                File f = new File(dir, "rules.json");
+                if (f.isFile()) {
+                    String text = readAll(new FileInputStream(f));
+                    JSONObject obj = new JSONObject(text);
+                    rulesSource = "外部规则 (应用专属目录 rules.json)";
+                    return obj;
+                }
+            }
+        } catch (Throwable t) {
+            extErr = t.getMessage() != null ? t.getMessage() : t.getClass().getSimpleName();
+        }
+        try {
+            String text = readAll(getAssets().open("rules.json"));
+            JSONObject obj = new JSONObject(text);
+            if (extErr != null) {
+                rulesError = "外部规则不可用, 已用内置规则: " + extErr;
+                rulesSource = "内置规则";
+            }
+            return obj;
+        } catch (Throwable t) {
+            rulesError = "内置规则解析失败: " + (t.getMessage() != null ? t.getMessage() : t.getClass().getSimpleName());
+            return null;
+        }
+    }
+
+    private String readAll(InputStream in) throws Exception {
+        try {
+            ByteArrayOutputStream bos = new ByteArrayOutputStream();
+            byte[] buf = new byte[4096];
+            int n;
+            while ((n = in.read(buf)) > 0) bos.write(buf, 0, n);
+            return new String(bos.toByteArray(), "UTF-8");
+        } finally {
+            in.close();
+        }
+    }
+
+    private String deviceDesc() {
+        return Build.BRAND + " " + Build.MODEL + " / Android " + Build.VERSION.RELEASE
+                + " (SDK " + Build.VERSION.SDK_INT + ")";
+    }
+
+    private JSONObject matchProfile(JSONObject rules) {
+        if (rules == null) return null;
+        JSONArray profiles = rules.optJSONArray("profiles");
+        if (profiles == null) return null;
+        for (int i = 0; i < profiles.length(); i++) {
+            JSONObject p = profiles.optJSONObject(i);
+            if (p == null) continue;
+            JSONObject m = p.optJSONObject("match");
+            if (m == null) continue;
+            if (!fieldMatches(m, "brand", Build.BRAND)) continue;
+            if (!fieldMatches(m, "model", Build.MODEL)) continue;
+            if (!fieldMatches(m, "release", Build.VERSION.RELEASE)) continue;
+            if (!fieldMatches(m, "sdk", String.valueOf(Build.VERSION.SDK_INT))) continue;
+            return p;
+        }
+        return null;
+    }
+
+    private boolean fieldMatches(JSONObject m, String key, String value) {
+        if (!m.has(key)) return true;
+        String expect = m.optString(key, "");
+        return expect.equalsIgnoreCase(value == null ? "" : value);
+    }
+
+    private void runScan() {
+        final List<Finding> findings = new ArrayList<Finding>();
+        final Context ctx = getApplicationContext();
+        final PackageManager pm = ctx.getPackageManager();
+
+        JSONObject rules = loadRules();
+
+        // 规则匹配
+        JSONObject profile = matchProfile(rules);
+        String updated = rules != null ? rules.optString("updated", "") : "";
+        String ruleDetail = "设备: " + deviceDesc() + "\n规则来源: " + rulesSource
+                + (updated.length() > 0 ? "\n规则日期: " + updated : "");
+        if (rules == null) {
+            findings.add(f(WARN, "规则文件出错, 仅通用检查", ruleDetail
+                    + "\n" + (rulesError != null ? rulesError : "未知错误")));
+        } else if (profile == null) {
+            findings.add(f(INFO, "设备规则: 通用模式", ruleDetail
+                    + "\n未匹配任何厂商规则. 只显示通用检查项(监听器/无障碍/桌面/输入法/设备管理员/定位)."
+                    + (rulesError != null ? "\n" + rulesError : "")));
+        } else {
+            findings.add(f(INFO, "设备规则: " + profile.optString("name", profile.optString("id", "已匹配")),
+                    ruleDetail
+                    + "\n规则: " + profile.optString("id", "")
+                    + (rulesError != null ? "\n" + rulesError : "")));
+        }
+
+        // 规则数据: 桌面白名单, 输入法白名单, 关注应用
+        List<String[]> homeWl = new ArrayList<String[]>();
+        List<String> imeWl = new ArrayList<String>();
+        List<WatchItem> watch = new ArrayList<WatchItem>();
+        if (rules != null) {
+            JSONObject common = rules.optJSONObject("common");
+            collectHomeWl(common, homeWl);
+            collectImeWl(common, imeWl);
+            collectHomeWl(profile, homeWl);
+            collectImeWl(profile, imeWl);
+            if (profile != null) {
+                JSONArray arr = profile.optJSONArray("watch");
+                if (arr != null) {
+                    for (int i = 0; i < arr.length(); i++) {
+                        JSONObject o = arr.optJSONObject(i);
+                        if (o == null) continue;
+                        String pkg = o.optString("pkg", "");
+                        if (pkg.length() == 0) continue;
+                        WatchItem w = new WatchItem();
+                        w.pkg = pkg;
+                        w.label = o.optString("label", pkg);
+                        w.locationPerms = o.optBoolean("locationPerms", false);
+                        watch.add(w);
+                    }
+                }
+            }
+        }
+
+        // 1. 通知监听器
+        String listeners = getSecure(ctx, "enabled_notification_listeners");
+        if (TextUtils.isEmpty(listeners) || "null".equals(listeners)) {
+            findings.add(f(OK, "通知监听器", "列表为空, 没有应用在监听通知."));
+        } else {
+            String[] arr = listeners.split(":");
+            StringBuilder sb = new StringBuilder();
+            boolean anyRunning = false;
+            for (String s : arr) {
+                if (s.isEmpty()) continue;
+                ComponentName cn = ComponentName.unflattenFromString(s);
+                String pkg = cn != null ? cn.getPackageName() : s;
+                boolean enabled = isAppEnabled(pm, pkg);
+                if (enabled) anyRunning = true;
+                sb.append("- ").append(pkg).append(enabled ? " (应用仍启用, 可实际监听)" : " (应用已禁用)").append("\n");
+            }
+            if (anyRunning) {
+                findings.add(f(BAD, "通知监听器存在活跃条目", sb.toString().trim()
+                        + "\n\n处理: 在 PC 侧 adb 执行 settings delete secure enabled_notification_listeners"));
+            } else {
+                findings.add(f(WARN, "通知监听器列表非空(应用已禁用)", sb.toString().trim()
+                        + "\n\n系统开机可能写回这些条目; 应用已禁用无法监听. 可执行 adb 清空."));
+            }
+        }
+
+        // 2. 无障碍服务
+        String a11y = getSecure(ctx, "enabled_accessibility_services");
+        if (TextUtils.isEmpty(a11y) || "null".equals(a11y)) {
+            findings.add(f(OK, "无障碍服务", "未启用任何无障碍服务."));
+        } else {
+            String[] arr = a11y.split(":");
+            StringBuilder sb = new StringBuilder();
+            boolean anyRunning = false;
+            for (String s : arr) {
+                if (s.isEmpty()) continue;
+                ComponentName cn = ComponentName.unflattenFromString(s);
+                String pkg = cn != null ? cn.getPackageName() : s;
+                boolean enabled = isAppEnabled(pm, pkg);
+                if (enabled) anyRunning = true;
+                sb.append("- ").append(pkg).append(enabled ? " (应用仍启用)" : " (应用已禁用)").append("\n");
+            }
+            findings.add(f(anyRunning ? BAD : WARN, "无障碍服务已启用",
+                    sb.toString().trim() + "\n\n无障碍可读取屏幕和模拟操作, 需重点确认. 可在 adb 清空."));
+        }
+
+        // 3. 默认桌面 (白名单来自规则)
+        Intent home = new Intent(Intent.ACTION_MAIN);
+        home.addCategory(Intent.CATEGORY_HOME);
+        ResolveInfo ri = pm.resolveActivity(home, PackageManager.MATCH_DEFAULT_ONLY);
+        String homePkg = (ri != null && ri.activityInfo != null) ? ri.activityInfo.packageName : "未知";
+        String[] wlHit = null;
+        for (String[] w : homeWl) {
+            if (w[0].equals(homePkg)) { wlHit = w; break; }
+        }
+        boolean homeInWatch = false;
+        for (WatchItem w : watch) if (w.pkg.equals(homePkg)) homeInWatch = true;
+        if (wlHit != null) {
+            findings.add(f(OK, "默认桌面", "当前: " + homePkg + " (" + wlHit[1]
+                    + (wlHit[2].length() > 0 ? ", " + wlHit[2] : "") + ")."));
+        } else if ("android".equals(homePkg)) {
+            String sug = homeWl.isEmpty() ? "规则指定的开源桌面" : homeWl.get(0)[0];
+            findings.add(f(WARN, "默认桌面", "未设置默认桌面(系统每次都询问). 建议设为 " + sug + "."));
+        } else if (homeInWatch) {
+            findings.add(f(BAD, "默认桌面", "当前: " + homePkg + " (在关注应用中). 需重设默认桌面为规则白名单内的桌面."));
+        } else {
+            findings.add(f(WARN, "默认桌面", "当前: " + homePkg + " (不在规则白名单中)."));
+        }
+
+        // 4. 输入法 (白名单来自规则)
+        String defIme = getSecure(ctx, "default_input_method");
+        String enIme = getSecure(ctx, "enabled_input_methods");
+        boolean defOk = false;
+        if (defIme != null) {
+            String defPkg = defIme.contains("/") ? defIme.substring(0, defIme.indexOf('/')) : defIme;
+            defOk = imeWl.contains(defPkg);
+        }
+        boolean onlyAllowed = true;
+        StringBuilder imeSb = new StringBuilder();
+        if (!TextUtils.isEmpty(enIme) && !"null".equals(enIme)) {
+            for (String s : enIme.split(":")) {
+                if (s.isEmpty()) continue;
+                String pkg = s.contains("/") ? s.substring(0, s.indexOf('/')) : s;
+                boolean ok = imeWl.contains(pkg);
+                if (!ok) onlyAllowed = false;
+                imeSb.append("- ").append(s).append(ok ? " (保留)" : " (不应启用)").append("\n");
+            }
+        }
+        String imeDetail = "默认: " + (TextUtils.isEmpty(defIme) ? "无" : defIme);
+        if (imeSb.length() > 0) imeDetail += "\n已启用:\n" + imeSb.toString().trim();
+        if (imeWl.isEmpty()) {
+            findings.add(f(INFO, "输入法", imeDetail + "\n规则未配置输入法白名单, 不做判断."));
+        } else if (defOk && onlyAllowed) {
+            findings.add(f(OK, "输入法", imeDetail));
+        } else {
+            findings.add(f(WARN, "输入法", imeDetail + "\n\n应只保留规则白名单中的输入法: " + imeWl));
+        }
+
+        // 5. 第三方应用检查 (通用, 不依赖厂商规则)
+        final String defImePkg = defIme == null ? null
+                : (defIme.contains("/") ? defIme.substring(0, defIme.indexOf('/')) : defIme);
+        boolean homeWhitelisted = wlHit != null;
+        java.util.Set<String> lpPkgs = parsePkgSet(listeners);
+        java.util.Set<String> a11yPkgs = parsePkgSet(a11y);
+        java.util.Set<String> adminPkgs = new java.util.HashSet<String>();
+        DevicePolicyManager dpmForTp = (DevicePolicyManager) ctx.getSystemService(Context.DEVICE_POLICY_SERVICE);
+        java.util.List<ComponentName> adminsForTp = dpmForTp != null ? dpmForTp.getActiveAdmins() : null;
+        if (adminsForTp != null) {
+            for (ComponentName cn : adminsForTp) adminPkgs.add(cn.getPackageName());
+        }
+
+        StringBuilder suspSb = new StringBuilder();
+        StringBuilder confirmSb = new StringBuilder();
+        int thirdTotal = 0;
+        int thirdEnabled = 0;
+        int suspCount = 0;
+        int confirmCount = 0;
+        List<ApplicationInfo> installed = pm.getInstalledApplications(0);
+        for (ApplicationInfo ai : installed) {
+            if ((ai.flags & ApplicationInfo.FLAG_SYSTEM) != 0) continue;
+            thirdTotal++;
+            if (!ai.enabled) continue;
+            thirdEnabled++;
+            String pkg = ai.packageName;
+            String label = String.valueOf(pm.getApplicationLabel(ai));
+            StringBuilder badItems = new StringBuilder();
+            StringBuilder confirmItems = new StringBuilder();
+            if (lpPkgs.contains(pkg)) appendItem(badItems, "通知监听器已启用");
+            if (a11yPkgs.contains(pkg)) appendItem(badItems, "无障碍服务已启用");
+            if (adminPkgs.contains(pkg)) appendItem(badItems, "设备管理员");
+            if (pkg.equals(homePkg) && !homeWhitelisted) appendItem(badItems, "占用默认桌面");
+            if (pkg.equals(defImePkg) && !imeWl.contains(pkg)) appendItem(badItems, "占用默认输入法");
+            String perm = locationPerms(ctx, pkg);
+            if (!"未授予".equals(perm)) appendItem(confirmItems, "位置权限: " + perm);
+            if (badItems.length() > 0) {
+                suspCount++;
+                suspSb.append("- ").append(label).append(" (").append(pkg).append("): ").append(badItems).append("\n");
+            } else if (confirmItems.length() > 0) {
+                confirmCount++;
+                confirmSb.append("- ").append(label).append(" (").append(pkg).append("): ").append(confirmItems).append("\n");
+            }
+        }
+        StringBuilder tpDetail = new StringBuilder();
+        tpDetail.append("共 ").append(thirdTotal).append(" 个用户区应用(非系统分区, 含厂商预装), 启用中 ").append(thirdEnabled).append(" 个.");
+        if (suspCount > 0) {
+            tpDetail.append("\n\n可疑占用(需处理):\n").append(suspSb.toString().trim());
+        }
+        if (confirmCount > 0) {
+            tpDetail.append("\n\n需人工确认(申请定位权限):\n").append(confirmSb.toString().trim());
+        }
+        if (suspCount == 0 && confirmCount == 0) {
+            tpDetail.append("\n没有第三方应用占用敏感位置或申请定位权限.");
+        }
+        tpDetail.append("\n\n应用来源不作为判断依据; 以下只看当前占用和权限.");
+        int tpLevel = suspCount > 0 ? BAD : (confirmCount > 0 ? WARN : OK);
+        findings.add(f(tpLevel, "第三方应用检查", tpDetail.toString()));
+
+        // 6. 规则中的关注应用
+        if (profile == null) {
+            findings.add(f(INFO, "关注应用", "未匹配厂商规则, 无关注应用清单."));
+        } else if (watch.isEmpty()) {
+            findings.add(f(INFO, "关注应用", "匹配规则未配置关注应用."));
+        } else {
+            int enabledCount = 0;
+            for (WatchItem item : watch) {
+                String pkg = item.pkg;
+                String label = item.label;
+                String state;
+                int level;
+                ApplicationInfo ai;
+                try {
+                    ai = pm.getApplicationInfo(pkg, 0);
+                } catch (PackageManager.NameNotFoundException e) {
+                    ai = null;
+                }
+                if (ai == null) {
+                    state = "未安装";
+                    level = OK;
+                } else if (!ai.enabled) {
+                    state = "已禁用";
+                    level = OK;
+                } else {
+                    state = "仍启用";
+                    level = WARN;
+                    enabledCount++;
+                }
+                StringBuilder line = new StringBuilder();
+                line.append("- ").append(label).append(" (").append(pkg).append("): ").append(state);
+                if (item.locationPerms && ai != null) {
+                    String perm = locationPerms(ctx, pkg);
+                    line.append("\n  位置权限: ").append(perm);
+                    if (!"未授予".equals(perm)) {
+                        if (ai.enabled) {
+                            level = BAD;
+                        } else {
+                            line.append(" (应用已禁用但权限未撤销)");
+                            if (level == OK) level = WARN;
+                        }
+                    }
+                }
+                findings.add(f(level, "应用: " + label, line.toString().trim()));
+            }
+            findings.add(f(enabledCount == 0 ? OK : WARN, "处置应用汇总",
+                    enabledCount == 0 ? "关注列表中的应用均已禁用或未安装." : ("仍有 " + enabledCount + " 个关注应用处于启用状态.")));
+        }
+
+        // 7. 设备管理员
+        DevicePolicyManager dpm = (DevicePolicyManager) ctx.getSystemService(Context.DEVICE_POLICY_SERVICE);
+        java.util.List<ComponentName> admins = dpm != null ? dpm.getActiveAdmins() : null;
+        if (admins == null || admins.isEmpty()) {
+            findings.add(f(OK, "设备管理员", "没有应用拥有设备管理员权限."));
+        } else {
+            StringBuilder sb = new StringBuilder();
+            for (ComponentName cn : admins) sb.append("- ").append(cn.flattenToString()).append("\n");
+            findings.add(f(WARN, "设备管理员", "存在设备管理员:\n" + sb.toString().trim()));
+        }
+
+        // 8. 系统定位开关
+        int loc;
+        try {
+            loc = Settings.Secure.getInt(ctx.getContentResolver(), "location_mode");
+        } catch (Exception e) {
+            loc = -1;
+        }
+        if (loc == 0) {
+            findings.add(f(OK, "系统定位", "已关闭."));
+        } else if (loc == -1) {
+            findings.add(f(WARN, "系统定位", "无法读取定位开关状态."));
+        } else {
+            findings.add(f(WARN, "系统定位", "当前已开启(模式 " + loc + "). 若不需要定位可关闭."));
+        }
+
+        show(findings);
+    }
+
+    private java.util.Set<String> parsePkgSet(String value) {
+        java.util.Set<String> set = new java.util.HashSet<String>();
+        if (TextUtils.isEmpty(value) || "null".equals(value)) return set;
+        for (String s : value.split(":")) {
+            if (s.isEmpty()) continue;
+            ComponentName cn = ComponentName.unflattenFromString(s);
+            set.add(cn != null ? cn.getPackageName() : s);
+        }
+        return set;
+    }
+
+    private void appendItem(StringBuilder sb, String item) {
+        if (sb.length() > 0) sb.append(", ");
+        sb.append(item);
+    }
+
+    private void collectHomeWl(JSONObject obj, List<String[]> out) {
+        if (obj == null) return;
+        JSONArray arr = obj.optJSONArray("homeWhitelist");
+        if (arr == null) return;
+        for (int i = 0; i < arr.length(); i++) {
+            JSONObject o = arr.optJSONObject(i);
+            if (o == null) continue;
+            String pkg = o.optString("pkg", "");
+            if (pkg.length() == 0) continue;
+            boolean dup = false;
+            for (String[] e : out) if (e[0].equals(pkg)) dup = true;
+            if (dup) continue;
+            out.add(new String[]{pkg, o.optString("name", pkg), o.optString("note", "")});
+        }
+    }
+
+    private void collectImeWl(JSONObject obj, List<String> out) {
+        if (obj == null) return;
+        JSONArray arr = obj.optJSONArray("imeWhitelist");
+        if (arr == null) return;
+        for (int i = 0; i < arr.length(); i++) {
+            String pkg = arr.optString(i, "");
+            if (pkg.length() > 0 && !out.contains(pkg)) out.add(pkg);
+        }
+    }
+
+    private String locationPerms(Context ctx, String pkg) {
+        String[] perms = {
+                android.Manifest.permission.ACCESS_FINE_LOCATION,
+                android.Manifest.permission.ACCESS_COARSE_LOCATION,
+                "android.permission.ACCESS_BACKGROUND_LOCATION"
+        };
+        String[] names = {"精确", "粗略", "后台"};
+        StringBuilder granted = new StringBuilder();
+        for (int i = 0; i < perms.length; i++) {
+            if (PackageManager.PERMISSION_GRANTED == ctx.getPackageManager().checkPermission(perms[i], pkg)) {
+                if (granted.length() > 0) granted.append(", ");
+                granted.append(names[i]);
+            }
+        }
+        return granted.length() == 0 ? "未授予" : granted.toString();
+    }
+
+    private boolean isAppEnabled(PackageManager pm, String pkg) {
+        try {
+            ApplicationInfo ai = pm.getApplicationInfo(pkg, 0);
+            return ai.enabled;
+        } catch (PackageManager.NameNotFoundException e) {
+            return false;
+        }
+    }
+
+    private String getSecure(Context ctx, String key) {
+        try {
+            return Settings.Secure.getString(ctx.getContentResolver(), key);
+        } catch (Exception e) {
+            return null;
+        }
+    }
+
+    private Finding f(int level, String title, String detail) {
+        Finding x = new Finding();
+        x.level = level;
+        x.title = title;
+        x.detail = detail;
+        return x;
+    }
+
+    private void show(List<Finding> findings) {
+        listContainer.removeAllViews();
+        int bad = 0, warn = 0, ok = 0, info = 0;
+        for (Finding x : findings) {
+            if (x.level == BAD) bad++;
+            else if (x.level == WARN) warn++;
+            else if (x.level == INFO) info++;
+            else ok++;
+        }
+        String infoSuffix = info > 0 ? ", " + info + " 项说明" : "";
+        if (bad > 0) {
+            summaryView.setText("发现 " + bad + " 项风险, " + warn + " 项注意, " + ok + " 项正常" + infoSuffix);
+            summaryView.setTextColor(Color.rgb(190, 30, 30));
+        } else if (warn > 0) {
+            summaryView.setText("没有高风险项; " + warn + " 项注意, " + ok + " 项正常" + infoSuffix);
+            summaryView.setTextColor(Color.rgb(180, 105, 0));
+        } else {
+            summaryView.setText("全部 " + ok + " 项正常" + infoSuffix);
+            summaryView.setTextColor(Color.rgb(20, 120, 60));
+        }
+
+        for (Finding x : findings) {
+            LinearLayout card = new LinearLayout(this);
+            card.setOrientation(LinearLayout.VERTICAL);
+            card.setBackground(makeCardBg(x.level));
+            card.setPadding(dp(14), dp(12), dp(14), dp(12));
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            lp.topMargin = dp(10);
+            card.setLayoutParams(lp);
+
+            TextView t = new TextView(this);
+            String mark = x.level == BAD ? "[风险] " : (x.level == WARN ? "[注意] " : (x.level == INFO ? "[说明] " : "[正常] "));
+            t.setText(mark + x.title);
+            t.setTextSize(16);
+            t.setTypeface(Typeface.DEFAULT_BOLD);
+            t.setTextColor(x.level == BAD ? Color.rgb(190, 30, 30)
+                    : (x.level == WARN ? Color.rgb(160, 95, 0)
+                    : (x.level == INFO ? Color.rgb(45, 90, 150) : Color.rgb(20, 110, 55))));
+            card.addView(t);
+
+            TextView d = new TextView(this);
+            d.setText(x.detail);
+            d.setTextSize(13);
+            d.setTextColor(Color.rgb(45, 55, 70));
+            d.setLineSpacing(dp(2), 1f);
+            LinearLayout.LayoutParams dlp = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            dlp.topMargin = dp(6);
+            d.setLayoutParams(dlp);
+            card.addView(d);
+
+            listContainer.addView(card);
+        }
+    }
+
+    private GradientDrawable makeCardBg(int level) {
+        GradientDrawable g = new GradientDrawable();
+        g.setCornerRadius(dp(10));
+        g.setColor(Color.WHITE);
+        int stroke = level == BAD ? Color.rgb(220, 90, 90)
+                : (level == WARN ? Color.rgb(230, 180, 90)
+                : (level == INFO ? Color.rgb(160, 190, 225) : Color.rgb(190, 215, 200)));
+        g.setStroke(dp(1), stroke);
+        return g;
+    }
+
+    private int dp(int v) {
+        return (int) (v * getResources().getDisplayMetrics().density + 0.5f);
+    }
+}

@@ -1,0 +1,67 @@
+# 手机安全自检 (sf01-secscan)
+
+面向 Android 10 设备的规则驱动只读安全扫描工具. 不修改任何系统设置, 不申请网络权限.
+
+## 原则
+
+- 违背用户设置自动运行的程序都是恶意行为.
+- 应用商店不等于安全: 应用商店可能被用作恶意分发渠道. 本工具不看应用来源, 只看设备当前状态.
+- 不 root, 不做动态插桩, 不做功耗测量.
+- 未知设备只显示通用检查项.
+
+## 目录
+
+| 路径 | 内容 |
+| --- | --- |
+| `app/` | Android 扫描 App 源码和构建脚本 (无 Gradle, 用 aapt2/d8/apksigner) |
+| `rules/rules.json` | 唯一规则源: 桌面/输入法白名单, 按厂商/系统版本/机型匹配的关注应用 |
+| `web/` | 引导和规则静态页面, 读取 `rules.json` |
+| `dist/secscan.apk` | 构建产物 (已签名, min/target SDK 29) |
+
+## 构建
+
+```bash
+cd app && ./build.sh
+```
+
+构建时会把 `rules/rules.json` 复制到 App 资源和 `web/rules.json`, 并输出 `dist/secscan.apk`.
+签名密钥 `app/secscan.keystore` 不入库. 重新构建并用不同密钥签名时, 需先卸载旧版.
+
+## 外部规则
+
+把规则文件推到设备的应用专属目录即可覆盖内置规则:
+
+```bash
+adb push rules/rules.json /sdcard/Android/data/org.sf01.hnr320t.secscan/files/rules.json
+```
+
+规则文件不可用时回退到内置规则.
+
+## 规则格式
+
+```json
+{
+  "schema": 1,
+  "updated": "2026-12-31",
+  "common": {
+    "homeWhitelist": [{"pkg": "...", "name": "...", "note": "..."}],
+    "imeWhitelist": ["..."]
+  },
+  "profiles": [
+    {
+      "id": "hisense-hnr320t-a10",
+      "name": "海信 HNR320T / Android 10",
+      "match": {"brand": "Hisense", "model": "HNR320T", "release": "10"},
+      "watch": [{"pkg": "...", "label": "...", "locationPerms": true}]
+    }
+  ]
+}
+```
+
+## 声明
+
+本工具只做只读检查. 修复操作 (禁用应用, 清空监听器, 强停进程) 由 PC 侧 adb 脚本执行, 不在 App 内完成.
+
+## 许可
+
+MIT, 见 `LICENSE`. 规则数据单独维护.

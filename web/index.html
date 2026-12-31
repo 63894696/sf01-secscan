@@ -1,0 +1,154 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>手机安全自检 - 引导和规则</title>
+<style>
+  :root { color-scheme: light; }
+  * { box-sizing: border-box; }
+  body { margin: 0; font-family: -apple-system, "PingFang SC", "Noto Sans CJK SC", "Microsoft YaHei", sans-serif;
+         background: #f5f7fa; color: #1c2636; line-height: 1.65; }
+  main { max-width: 820px; margin: 0 auto; padding: 28px 16px 56px; }
+  h1 { font-size: 26px; margin: 0 0 6px; }
+  h2 { font-size: 19px; margin: 30px 0 10px; }
+  .sub { color: #64707d; font-size: 14px; margin: 0 0 18px; }
+  .card { background: #fff; border: 1px solid #d9e2ea; border-radius: 10px; padding: 16px 18px; margin: 12px 0; }
+  .card.warn { border-color: #e6b45a; background: #fffbf2; }
+  a.btn { display: inline-block; padding: 10px 18px; border-radius: 8px; background: #1f6feb; color: #fff;
+          text-decoration: none; font-weight: 600; margin: 6px 8px 6px 0; }
+  a.btn.alt { background: #fff; color: #1f6feb; border: 1px solid #1f6feb; }
+  code { background: #eef2f6; padding: 1px 5px; border-radius: 4px; font-size: 90%; }
+  pre { background: #eef2f6; padding: 12px; border-radius: 8px; overflow-x: auto; font-size: 13px; }
+  table { width: 100%; border-collapse: collapse; font-size: 14px; }
+  th, td { text-align: left; padding: 8px 10px; border-bottom: 1px solid #e3e9ef; vertical-align: top; }
+  th { background: #f0f4f8; font-weight: 600; }
+  .muted { color: #64707d; font-size: 13px; }
+  ul { padding-left: 20px; }
+  #err { color: #be1e1e; }
+</style>
+</head>
+<body>
+<main>
+  <h1>手机安全自检</h1>
+  <p class="sub">规则驱动的只读安全扫描工具. 不修改任何系统设置, 不申请网络权限. 应用来源不作为判断依据.</p>
+
+  <div class="card">
+    <a class="btn" href="https://github.com/63894696/sf01-secscan/raw/main/dist/secscan.apk">下载 secscan.apk</a>
+    <a class="btn alt" href="https://github.com/63894696/sf01-secscan">GitHub 仓库</a>
+    <p class="muted">APK 已签名, 适用于 Android 10 (min/target SDK 29). 重新构建并用不同密钥签名后, 需先卸载旧版再安装.</p>
+  </div>
+
+  <h2>它做什么</h2>
+  <ul>
+    <li>只读检查: 通知监听器, 无障碍服务, 默认桌面, 输入法, 第三方应用的敏感占用和定位权限, 设备管理员, 系统定位开关, 规则中的关注应用.</li>
+    <li>检查结果分为: 风险, 注意, 正常, 说明.</li>
+    <li>不 root, 不做动态插桩, 不做功耗测量.</li>
+    <li>修复操作 (禁用应用, 清空监听器, 强停进程) 需要 PC 侧 adb 脚本, 本应用不执行.</li>
+  </ul>
+
+  <h2>应用商店不等于安全</h2>
+  <div class="card warn">
+    <p>应用商店可能被恶意势力用作恶意应用分发途径. 例如每次开机后自动恢复设置、清空后又被写回的应用, 即使来自应用商店也不是安全的.</p>
+    <p>本工具不引导用户从特定应用商店下载, 不追究应用从哪里获取, 只看设备当前是否安全: 是否有应用违背用户设置自动运行, 是否占用了监听器, 无障碍, 桌面, 输入法, 设备管理员或定位权限.</p>
+  </div>
+
+  <h2>使用引导</h2>
+  <div class="card">
+    <ol>
+      <li>下载并安装 <code>secscan.apk</code>.</li>
+      <li>打开「手机安全自检」, 点击「开始扫描」.</li>
+      <li>按卡片颜色处理: 红色 [风险] 需处理, 橙色 [注意] 需确认, 蓝色 [说明] 为参考信息, 绿色 [正常] 为通过.</li>
+      <li>需要修复时, 用 PC 侧 adb 执行对应操作.</li>
+    </ol>
+    <p class="muted">应用没有网络权限. 规则默认内置在 APK 中, 也可用 adb 推送外部规则:</p>
+    <pre>adb push rules/rules.json /sdcard/Android/data/org.sf01.hnr320t.secscan/files/rules.json</pre>
+    <p class="muted">外部规则不可用时自动回退到内置规则.</p>
+  </div>
+
+  <h2>规则文件</h2>
+  <div class="card">
+    <p>规则源文件: <a href="rules.json">rules.json</a>. 按设备厂商/系统版本/机型匹配规则; 未知设备只显示通用检查项.</p>
+    <p id="meta" class="muted">正在加载规则...</p>
+    <h3>通用白名单</h3>
+    <p class="muted">桌面白名单</p>
+    <table><thead><tr><th>包名</th><th>名称</th><th>备注</th></tr></thead><tbody id="homeWl"></tbody></table>
+    <p class="muted">输入法白名单</p>
+    <ul id="imeWl"></ul>
+    <h3>关注应用 (按机型规则)</h3>
+    <div id="profiles"></div>
+    <p id="err"></p>
+  </div>
+
+  <h2>许可</h2>
+  <p class="muted">扫描代码与规则格式使用 MIT 许可, 规则数据单独维护. 源码: <a href="https://github.com/63894696/sf01-secscan">github.com/63894696/sf01-secscan</a></p>
+</main>
+<script>
+(function () {
+  function el(tag, text) {
+    var e = document.createElement(tag);
+    if (text !== undefined && text !== null) e.textContent = text;
+    return e;
+  }
+  function cell(td, text) { td.appendChild(el('span', text === undefined || text === null ? '' : String(text))); }
+  fetch('./rules.json', { cache: 'no-store' }).then(function (r) {
+    if (!r.ok) throw new Error('HTTP ' + r.status);
+    return r.json();
+  }).then(function (rules) {
+    document.getElementById('meta').textContent =
+      '规则版本 schema ' + rules.schema + ', 更新日期 ' + (rules.updated || '未知') + '.';
+    var common = rules.common || {};
+    var homeBody = document.getElementById('homeWl');
+    (common.homeWhitelist || []).forEach(function (w) {
+      var tr = document.createElement('tr');
+      cell(el('td'), w.pkg);
+      cell(el('td'), w.name || '');
+      cell(el('td'), w.note || '');
+      homeBody.appendChild(tr);
+    });
+    var imeList = document.getElementById('imeWl');
+    (common.imeWhitelist || []).forEach(function (p) {
+      imeList.appendChild(el('li', p));
+    });
+    if (imeList.children.length === 0) imeList.appendChild(el('li', '未配置'));
+    var box = document.getElementById('profiles');
+    (rules.profiles || []).forEach(function (p) {
+      var card = el('div'); card.className = 'card';
+      var h = el('h3', p.name || p.id); h.style.margin = '0 0 4px';
+      card.appendChild(h);
+      var m = p.match || {};
+      var mtxt = '匹配条件: 厂商 ' + (m.brand || '任意') + ', 机型 ' + (m.model || '任意')
+        + ', 系统版本 ' + (m.release || '任意') + (m.sdk ? ', SDK ' + m.sdk : '');
+      card.appendChild(el('p', mtxt));
+      var table = document.createElement('table');
+      var thead = document.createElement('thead');
+      var hr = document.createElement('tr');
+      ['包名', '名称', '定位权限'].forEach(function (s) { hr.appendChild(el('th', s)); });
+      thead.appendChild(hr); table.appendChild(thead);
+      var tbody = document.createElement('tbody');
+      (p.watch || []).forEach(function (w) {
+        var tr = document.createElement('tr');
+        cell(el('td'), w.pkg);
+        cell(el('td'), w.label || '');
+        cell(el('td'), w.locationPerms ? '检查' : '-');
+        tbody.appendChild(tr);
+      });
+      table.appendChild(tbody);
+      card.appendChild(table);
+      var cw = p.common && p.common.homeWhitelist;
+      var ci = p.common && p.common.imeWhitelist;
+      if (cw || ci) {
+        card.appendChild(el('p', '该机型另有附加白名单: '
+          + (cw ? '桌面 ' + cw.map(function (x) { return x.pkg; }).join(', ') : '')
+          + (ci ? ' 输入法 ' + ci.join(', ') : '')));
+      }
+      box.appendChild(card);
+    });
+  }).catch(function (e) {
+    document.getElementById('meta').textContent = '规则加载失败.';
+    document.getElementById('err').textContent = '无法读取 rules.json: ' + e.message;
+  });
+})();
+</script>
+</body>
+</html>
