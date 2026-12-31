@@ -126,7 +126,7 @@ public class MainActivity extends Activity {
         root.addView(listContainer);
 
         TextView foot = new TextView(this);
-        foot.setText("修复操作(禁用应用, 清空监听器, 强停进程)需要 PC 侧 adb 脚本, 本应用不执行.");
+        foot.setText("本应用只读, 不执行修复. 如需禁用应用, 清空监听器, 强停进程, 请到项目仓库下载 PC 侧 adb 工具 tools/fix-adb.sh: https://github.com/63894696/sf01-secscan");
         foot.setTextSize(12);
         foot.setTextColor(Color.rgb(120, 130, 145));
         LinearLayout.LayoutParams footLp = new LinearLayout.LayoutParams(

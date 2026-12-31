@@ -99,7 +99,7 @@ adb push rules/rules.json /sdcard/Android/data/org.sf01.hnr320t.secscan/files/ru
 
 ## 声明
 
-本工具只做只读检查. 修复操作 (禁用应用, 清空监听器, 强停进程) 由 PC 侧 adb 脚本执行, 不在 App 内完成.
+本工具只做只读检查. 修复操作 (禁用应用, 清空监听器, 强停进程) 不在 App 内完成; 请在 PC 侧使用 `tools/fix-adb.sh`, 从项目仓库 https://github.com/63894696/sf01-secscan 下载.
 
 ## 许可
 
