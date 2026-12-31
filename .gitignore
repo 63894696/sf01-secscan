@@ -3,6 +3,7 @@ app/secscan.keystore
 app/*.apk
 app/*.idsig
 dist/*.idsig
+backups/
 *.iml
 .idea/
 .DS_Store
