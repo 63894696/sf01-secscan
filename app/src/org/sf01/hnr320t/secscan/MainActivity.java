@@ -6,7 +6,9 @@ import android.content.ComponentName;
 import android.content.Context;
 import android.content.Intent;
 import android.content.pm.ApplicationInfo;
+import android.content.pm.PackageInfo;
 import android.content.pm.PackageManager;
+import android.content.pm.Signature;
 import android.content.pm.ResolveInfo;
 import android.graphics.Color;
 import android.graphics.Typeface;
@@ -29,6 +31,7 @@ import java.io.ByteArrayOutputStream;
 import java.io.File;
 import java.io.FileInputStream;
 import java.io.InputStream;
+import java.security.MessageDigest;
 import java.util.ArrayList;
 import java.util.List;
 
@@ -49,6 +52,7 @@ public class MainActivity extends Activity {
         String pkg;
         String label;
         boolean locationPerms;
+        String category;
     }
 
     private LinearLayout listContainer;
@@ -234,12 +238,17 @@ public class MainActivity extends Activity {
         List<String[]> homeWl = new ArrayList<String[]>();
         List<String> imeWl = new ArrayList<String>();
         List<WatchItem> watch = new ArrayList<WatchItem>();
+        List<String[]> replacements = new ArrayList<String[]>();
+        List<String[]> guide = new ArrayList<String[]>();
         if (rules != null) {
             JSONObject common = rules.optJSONObject("common");
             collectHomeWl(common, homeWl);
             collectImeWl(common, imeWl);
+            collectReplacements(common, replacements, guide);
             collectHomeWl(profile, homeWl);
             collectImeWl(profile, imeWl);
+            JSONObject profileCommon = profile != null ? profile.optJSONObject("common") : null;
+            if (profileCommon != null) collectReplacements(profileCommon, replacements, guide);
             if (profile != null) {
                 JSONArray arr = profile.optJSONArray("watch");
                 if (arr != null) {
@@ -252,6 +261,7 @@ public class MainActivity extends Activity {
                         w.pkg = pkg;
                         w.label = o.optString("label", pkg);
                         w.locationPerms = o.optBoolean("locationPerms", false);
+                        w.category = o.optString("category", "");
                         watch.add(w);
                     }
                 }
@@ -459,10 +469,88 @@ public class MainActivity extends Activity {
                         }
                     }
                 }
+                if (item.category != null && item.category.length() > 0) {
+                    for (String[] r : replacements) {
+                        if (r[0].equals(item.category)) {
+                            line.append("\n  替换参考(").append(r[0]).append("): ").append(r[1])
+                                    .append(" (").append(r[2]).append("), 获取: ").append(r[3]).append(" ").append(r[4]);
+                        }
+                    }
+                }
                 findings.add(f(level, "应用: " + label, line.toString().trim()));
             }
             findings.add(f(enabledCount == 0 ? OK : WARN, "处置应用汇总",
                     enabledCount == 0 ? "关注列表中的应用均已禁用或未安装." : ("仍有 " + enabledCount + " 个关注应用处于启用状态.")));
+        }
+
+        // 7. 监控软件名单 (Echap stalkerware-indicators)
+        JSONObject swRules = rules != null ? rules.optJSONObject("stalkerware") : null;
+        JSONObject swPkgs = swRules != null ? swRules.optJSONObject("packages") : null;
+        JSONObject swCerts = swRules != null ? swRules.optJSONObject("certificates") : null;
+        if (swRules == null) {
+            findings.add(f(INFO, "监控软件名单(Echap)", "规则未包含监控软件名单, 跳过."));
+        } else {
+            StringBuilder activeSb = new StringBuilder();
+            StringBuilder disabledSb = new StringBuilder();
+            int activeN = 0;
+            int disabledN = 0;
+            int installedN = installed.size();
+            for (ApplicationInfo ai : installed) {
+                String pkg = ai.packageName;
+                String label = String.valueOf(pm.getApplicationLabel(ai));
+                StringBuilder why = new StringBuilder();
+                String vendor = "";
+                String type = "";
+                JSONObject po = swPkgs != null ? swPkgs.optJSONObject(pkg) : null;
+                if (po != null) {
+                    vendor = po.optString("vendor", "");
+                    type = po.optString("type", "");
+                    appendItem(why, "包名在名单中");
+                }
+                if (swCerts != null && swCerts.length() > 0) {
+                    for (String h : certSha1s(pm, ai)) {
+                        JSONObject co = swCerts.optJSONObject(h);
+                        if (co != null) {
+                            if (vendor.length() == 0) {
+                                vendor = co.optString("vendor", "");
+                                type = co.optString("type", "");
+                            }
+                            appendItem(why, "签名证书在名单中");
+                            break;
+                        }
+                    }
+                }
+                if (why.length() == 0) continue;
+                String state = ai.enabled ? "仍启用" : "已禁用";
+                String line = "- " + label + " (" + pkg + "): " + state
+                        + "; 命中: " + why.toString()
+                        + (vendor.length() > 0 ? "; 名单: " + vendor : "")
+                        + (type.length() > 0 ? " (" + swTypeLabel(type) + ")" : "")
+                        + "\n  如需同类功能, 选择你明确同意的正规应用, 参考「替换参考与获取渠道」.";
+                if (ai.enabled) {
+                    activeN++;
+                    activeSb.append(line).append("\n");
+                } else {
+                    disabledN++;
+                    disabledSb.append(line).append("\n");
+                }
+            }
+            StringBuilder detail = new StringBuilder();
+            detail.append("已检查已安装应用 ").append(installedN).append(" 个; 名单包名 ")
+                    .append(swPkgs != null ? swPkgs.length() : 0).append(" 条, 证书指纹 ")
+                    .append(swCerts != null ? swCerts.length() : 0).append(" 条.");
+            if (activeN > 0) {
+                detail.append("\n\n命中且仍启用(建议卸载):\n").append(activeSb.toString().trim());
+            }
+            if (disabledN > 0) {
+                detail.append("\n\n命中但已禁用(仍建议卸载):\n").append(disabledSb.toString().trim());
+            }
+            if (activeN == 0 && disabledN == 0) {
+                detail.append("\n未发现命中名单的应用.");
+            }
+            detail.append("\n\n说明: 命中表示包名或签名证书与 Echap 社区名单一致. 名单不完整, 未命中不代表安全. 监控软件可能隐藏包名或使用新签名.");
+            int level = activeN > 0 ? BAD : (disabledN > 0 ? WARN : OK);
+            findings.add(f(level, "监控软件名单(Echap)", detail.toString()));
         }
 
         // 7. 设备管理员
@@ -489,6 +577,27 @@ public class MainActivity extends Activity {
             findings.add(f(WARN, "系统定位", "无法读取定位开关状态."));
         } else {
             findings.add(f(WARN, "系统定位", "当前已开启(模式 " + loc + "). 若不需要定位可关闭."));
+        }
+
+        if (!replacements.isEmpty() || !guide.isEmpty()) {
+            StringBuilder rp = new StringBuilder();
+            rp.append("仅在你确实需要同类功能时参考. 优先从官方渠道获取, 核对包名; 不在第三方 APK 站下载.\n");
+            if (!replacements.isEmpty()) {
+                rp.append("\n常见类别推荐(开源):\n");
+                for (String[] r : replacements) {
+                    rp.append("- ").append(r[0]).append(": ").append(r[1]).append(" (").append(r[2]).append("), ")
+                            .append(r[3]).append(" ").append(r[4]).append("\n");
+                }
+            }
+            if (!guide.isEmpty()) {
+                rp.append("\n获取渠道:\n");
+                for (String[] g : guide) {
+                    rp.append("- ").append(g[0]).append(": ").append(g[1]);
+                    if (g[2].length() > 0) rp.append(" - ").append(g[2]);
+                    rp.append("\n");
+                }
+            }
+            findings.add(f(INFO, "替换参考与获取渠道", rp.toString().trim()));
         }
 
         show(findings);
@@ -643,6 +752,77 @@ public class MainActivity extends Activity {
                 : (level == INFO ? Color.rgb(160, 190, 225) : Color.rgb(190, 215, 200)));
         g.setStroke(dp(1), stroke);
         return g;
+    }
+
+    private String swTypeLabel(String type) {
+        if ("watchware".equalsIgnoreCase(type)) return "监控软件(公开监控类)";
+        if ("stalkerware".equalsIgnoreCase(type)) return "间谍软件(隐蔽监控类)";
+        return type == null ? "" : type;
+    }
+
+    private void collectReplacements(JSONObject obj, List<String[]> repl, List<String[]> guide) {
+        if (obj == null) return;
+        JSONArray arr = obj.optJSONArray("replacements");
+        if (arr != null) {
+            for (int i = 0; i < arr.length(); i++) {
+                JSONObject o = arr.optJSONObject(i);
+                if (o == null) continue;
+                String category = o.optString("category", "");
+                String name = o.optString("name", "");
+                String pkg = o.optString("pkg", "");
+                String source = o.optString("source", "");
+                String url = o.optString("url", "");
+                if (category.length() == 0 || name.length() == 0) continue;
+                boolean dup = false;
+                for (String[] e : repl) {
+                    if (e[0].equals(category) && e[1].equals(name) && e[2].equals(pkg)) dup = true;
+                }
+                if (dup) continue;
+                repl.add(new String[]{category, name, pkg, source, url});
+            }
+        }
+        JSONArray garr = obj.optJSONArray("replacementGuide");
+        if (garr != null) {
+            for (int i = 0; i < garr.length(); i++) {
+                JSONObject o = garr.optJSONObject(i);
+                if (o == null) continue;
+                String name = o.optString("name", "");
+                String url = o.optString("url", "");
+                String note = o.optString("note", "");
+                if (name.length() == 0) continue;
+                boolean dup = false;
+                for (String[] e : guide) if (e[0].equals(name)) dup = true;
+                if (dup) continue;
+                guide.add(new String[]{name, url, note});
+            }
+        }
+    }
+
+    private List<String> certSha1s(PackageManager pm, ApplicationInfo ai) {
+        List<String> out = new ArrayList<String>();
+        try {
+            PackageInfo pi = pm.getPackageInfo(ai.packageName, PackageManager.GET_SIGNING_CERTIFICATES);
+            Signature[] sigs = null;
+            if (Build.VERSION.SDK_INT >= 28 && pi.signingInfo != null) {
+                sigs = pi.signingInfo.getApkContentsSigners();
+                if (sigs == null) sigs = pi.signingInfo.getSigningCertificateHistory();
+            }
+            if (sigs == null) sigs = pi.signatures;
+            if (sigs != null) {
+                for (Signature s : sigs) {
+                    try {
+                        MessageDigest md = MessageDigest.getInstance("SHA-1");
+                        byte[] d = md.digest(s.toByteArray());
+                        StringBuilder sb = new StringBuilder();
+                        for (byte b : d) sb.append(String.format("%02X", b));
+                        out.add(sb.toString());
+                    } catch (Exception ignore) {
+                    }
+                }
+            }
+        } catch (Exception ignore) {
+        }
+        return out;
     }
 
     private int dp(int v) {

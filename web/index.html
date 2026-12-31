@@ -41,7 +41,7 @@
 
   <h2>它做什么</h2>
   <ul>
-    <li>只读检查: 通知监听器, 无障碍服务, 默认桌面, 输入法, 第三方应用的敏感占用和定位权限, 设备管理员, 系统定位开关, 规则中的关注应用.</li>
+    <li>只读检查: 通知监听器, 无障碍服务, 监控软件名单(Echap), 默认桌面, 输入法, 第三方应用的敏感占用和定位权限, 设备管理员, 系统定位开关, 规则中的关注应用.</li>
     <li>检查结果分为: 风险, 注意, 正常, 说明.</li>
     <li>不 root, 不做动态插桩, 不做功耗测量.</li>
     <li>修复操作 (禁用应用, 清空监听器, 强停进程) 需要 PC 侧 adb 脚本, 本应用不执行.</li>
@@ -78,6 +78,20 @@
     <h3>关注应用 (按机型规则)</h3>
     <div id="profiles"></div>
     <p id="err"></p>
+  </div>
+
+  <h2>监控软件名单 (Echap)</h2>
+  <div class="card">
+    <p id="swMeta" class="muted">正在加载...</p>
+    <p class="muted">来自 Echap 社区维护的监控/间谍软件名单. 只覆盖已知名单, 未命中不代表安全. 命中表示包名或签名证书与名单一致.</p>
+  </div>
+
+  <h2>替换参考与获取渠道</h2>
+  <div class="card">
+    <p class="muted">仅在确实需要同类功能时参考. 优先从官方渠道获取, 核对包名; 不在第三方 APK 站下载.</p>
+    <table><thead><tr><th>类别</th><th>推荐应用</th><th>包名</th><th>来源</th></tr></thead><tbody id="replBody"></tbody></table>
+    <h3>获取渠道</h3>
+    <ul id="guideList"></ul>
   </div>
 
   <h2>许可</h2>
@@ -143,6 +157,35 @@
           + (ci ? ' 输入法 ' + ci.join(', ') : '')));
       }
       box.appendChild(card);
+    });
+    var sw = rules.stalkerware || {};
+    document.getElementById('swMeta').textContent =
+      '来源: ' + (sw.source || '未知') + '; 包名 ' + Object.keys(sw.packages || {}).length +
+      ' 条, 证书指纹 ' + Object.keys(sw.certificates || {}).length + ' 条; 更新日期 ' + (sw.updated || '未知') + '.';
+    var replBody = document.getElementById('replBody');
+    (common.replacements || []).forEach(function (r) {
+      var tr = document.createElement('tr');
+      cell(el('td'), r.category || '');
+      cell(el('td'), r.name || '');
+      cell(el('td'), r.pkg || '');
+      cell(el('td'), r.source || '');
+      replBody.appendChild(tr);
+    });
+    if (replBody.children.length === 0) {
+      var tr = document.createElement('tr');
+      cell(el('td'), '未配置');
+      replBody.appendChild(tr);
+    }
+    var guideList = document.getElementById('guideList');
+    (common.replacementGuide || []).forEach(function (g) {
+      var li = el('li');
+      var a = document.createElement('a');
+      a.href = g.url || '#';
+      a.textContent = g.name || '';
+      a.target = '_blank';
+      li.appendChild(a);
+      if (g.note) li.appendChild(el('span', ' - ' + g.note));
+      guideList.appendChild(li);
     });
   }).catch(function (e) {
     document.getElementById('meta').textContent = '规则加载失败.';

@@ -14,7 +14,7 @@
 | 路径 | 内容 |
 | --- | --- |
 | `app/` | Android 扫描 App 源码和构建脚本 (无 Gradle, 用 aapt2/d8/apksigner) |
-| `rules/rules.json` | 唯一规则源: 桌面/输入法白名单, 按厂商/系统版本/机型匹配的关注应用 |
+| `rules/rules.json` | 唯一规则源: 桌面/输入法白名单, 关注应用, Echap 监控软件名单(包名+证书指纹), 替换参考 |
 | `web/` | 引导和规则静态页面, 读取 `rules.json` |
 | `dist/secscan.apk` | 构建产物 (已签名, min/target SDK 29) |
 | `tools/fix-adb.sh` | PC 侧 adb 修复脚本 (默认只读, `--apply` 逐项确认后执行修复) |
@@ -42,8 +42,8 @@
 
 可选: `--restore-file FILE` 指定快照, `--device SERIAL` 指定设备, `--rules PATH` 指定规则文件.
 修复项: 清空通知监听器, 清空无障碍, 禁用关注应用, 撤销关注应用定位权限,
-强停进程, 设默认桌面, 设默认输入法并禁用非白名单输入法. 规则读取 `rules/rules.json`,
-设备不匹配规则时只做通用检查.
+强停进程, 设默认桌面, 设默认输入法并禁用非白名单输入法. 只读检查还包括 Echap 监控软件名单
+(包名; 加 `--certs` 时深入检查证书指纹). 规则读取 `rules/rules.json`, 设备不匹配规则时只做通用检查.
 
 ## 构建
 

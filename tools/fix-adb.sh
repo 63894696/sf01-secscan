@@ -9,6 +9,7 @@ SERIAL=""
 RULES=""
 MODE="fix"
 RESTORE_FILE=""
+CERTS=0
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 ROOT_DIR="$(cd "$SCRIPT_DIR/.." && pwd)"
 RULES_DEFAULT="$ROOT_DIR/rules/rules.json"
@@ -23,9 +24,10 @@ usage() {
   --restore-file F 回滚模式并指定快照文件
   --device SERIAL  指定设备 (adb -s SERIAL), 默认用唯一连接的设备
   --rules PATH     指定规则文件, 默认 rules/rules.json
+  --certs          深入检查证书指纹 (拉取用户区 APK, 可能耗时)
   -h, --help       显示本帮助
 
-只读检查项: 通知监听器, 无障碍, 默认桌面, 输入法, 关注应用, 定位开关.
+只读检查项: 通知监听器, 无障碍, 监控软件名单(Echap), 关注应用, 默认桌面, 输入法, 定位开关.
 修复项(需 --apply 且逐项确认): 清空通知监听器, 清空无障碍, 禁用关注应用,
 撤销关注应用定位权限, 强停进程, 设默认桌面, 设默认输入法并禁用非白名单输入法.
 回滚项(需 --restore --apply 且逐项确认): 按快照恢复监听器, 无障碍, 默认桌面, 输入法.
@@ -35,6 +37,7 @@ USAGE
 while [ $# -gt 0 ]; do
   case "$1" in
     --apply) APPLY=1 ;;
+    --certs) CERTS=1 ;;
     --restore) MODE=restore ;;
     --restore-file) MODE=restore; RESTORE_FILE="${2:-}"; shift ;;
     --device) SERIAL="${2:-}"; shift ;;
@@ -120,7 +123,7 @@ if profile:
         pkg = w.get('pkg', '')
         if not pkg:
             continue
-        watch.append((pkg, w.get('label', pkg), '1' if w.get('locationPerms') else '0'))
+        watch.append((pkg, w.get('label', pkg), '1' if w.get('locationPerms') else '0', w.get('category', '')))
     for pkg in collect(profile, 'homeWhitelist'):
         if isinstance(pkg, dict):
             pkg = pkg.get('pkg', '')
@@ -135,8 +138,32 @@ with open(os.path.join(out, 'homewl'), 'w', encoding='utf-8') as f:
 with open(os.path.join(out, 'imewl'), 'w', encoding='utf-8') as f:
     f.write('\n'.join(ime) + ('\n' if ime else ''))
 with open(os.path.join(out, 'watch'), 'w', encoding='utf-8') as f:
-    for pkg, label, loc in watch:
-        f.write('%s\t%s\t%s\n' % (pkg, label, loc))
+    for pkg, label, loc, cat in watch:
+        f.write('%s\t%s\t%s\t%s\n' % (pkg, label, loc, cat))
+
+sw = rules.get('stalkerware') or {}
+sw_pkgs = sw.get('packages') or {}
+sw_certs = sw.get('certificates') or {}
+def sw_entry(v):
+    if isinstance(v, dict):
+        return str(v.get('vendor') or ''), str(v.get('type') or '')
+    return str(v or ''), ''
+with open(os.path.join(out, 'sw_pkgs'), 'w', encoding='utf-8') as f:
+    for pkg, v in sw_pkgs.items():
+        vendor, typ = sw_entry(v)
+        f.write('%s\t%s\t%s\n' % (pkg, vendor, typ))
+with open(os.path.join(out, 'sw_certs'), 'w', encoding='utf-8') as f:
+    for cert, v in sw_certs.items():
+        vendor, typ = sw_entry(v)
+        f.write('%s\t%s\t%s\n' % (str(cert).upper(), vendor, typ))
+with open(os.path.join(out, 'repl'), 'w', encoding='utf-8') as f:
+    for r in collect(common, 'replacements'):
+        if isinstance(r, dict):
+            f.write('%s\t%s\t%s\t%s\t%s\n' % (r.get('category',''), r.get('name',''), r.get('pkg',''), r.get('source',''), r.get('url','')))
+with open(os.path.join(out, 'guide'), 'w', encoding='utf-8') as f:
+    for g in collect(common, 'replacementGuide'):
+        if isinstance(g, dict):
+            f.write('%s\t%s\t%s\n' % (g.get('name',''), g.get('url',''), g.get('note','')))
 with open(os.path.join(out, 'profile'), 'w', encoding='utf-8') as f:
     f.write((profile.get('name') or profile.get('id') or '') if profile else '')
 with open(os.path.join(out, 'ruleid'), 'w', encoding='utf-8') as f:
@@ -367,7 +394,7 @@ if [ "$MODE" = "restore" ]; then
 fi
 
 # ---------- 1. 通知监听器 ----------
-echo "[1/6] 通知监听器"
+echo "[1/7] 通知监听器"
 LISTENERS="$(sh_ settings get secure enabled_notification_listeners)"
 if [ -z "$LISTENERS" ] || [ "$LISTENERS" = "null" ]; then
   echo "  [正常] 通知监听器为空"
@@ -393,7 +420,7 @@ fi
 echo
 
 # ---------- 2. 无障碍服务 ----------
-echo "[2/6] 无障碍服务"
+echo "[2/7] 无障碍服务"
 A11Y="$(sh_ settings get secure enabled_accessibility_services)"
 if [ -z "$A11Y" ] || [ "$A11Y" = "null" ]; then
   echo "  [正常] 未启用无障碍服务"
@@ -410,14 +437,116 @@ else
 fi
 echo
 
-# ---------- 3. 关注应用 (禁用 + 定位权限) ----------
-echo "[3/6] 关注应用 (来自规则 watch)"
+# ---------- 3. 监控软件名单 (Echap stalkerware-indicators) ----------
+echo "[3/7] 监控软件名单 (Echap stalkerware-indicators)"
+SW_PKGS_COUNT=0
+SW_CERTS_COUNT=0
+[ -f "$TMP/sw_pkgs" ] && SW_PKGS_COUNT="$(grep -c . "$TMP/sw_pkgs" 2>/dev/null || echo 0)"
+[ -f "$TMP/sw_certs" ] && SW_CERTS_COUNT="$(grep -c . "$TMP/sw_certs" 2>/dev/null || echo 0)"
+echo "  名单: 包名 $SW_PKGS_COUNT 条, 证书指纹 $SW_CERTS_COUNT 条"
+if [ "$SW_PKGS_COUNT" -eq 0 ] && [ "$SW_CERTS_COUNT" -eq 0 ]; then
+  echo "  [说明] 规则未包含监控软件名单, 跳过"
+else
+  declare -A SW_CERT_MAP=()
+  if [ -f "$TMP/sw_certs" ]; then
+    while IFS=$'\t' read -r h v t; do
+      [ -z "$h" ] && continue
+      SW_CERT_MAP[$h]="$v|$t"
+    done < "$TMP/sw_certs"
+  fi
+  SW_HITS=0
+  SW_ACTIVE=0
+  SW_DISABLED=0
+  declare -A SW_SEEN=()
+
+  # 包名匹配: 全部已安装应用
+  if [ -f "$TMP/sw_pkgs" ]; then
+    while IFS=$'\t' read -r spkg svendor stype; do
+      [ -z "$spkg" ] && continue
+      if is_installed "$spkg"; then
+        state="仍启用"
+        is_disabled "$spkg" && state="已禁用"
+        SW_SEEN[$spkg]=1
+        SW_HITS=$((SW_HITS+1))
+        [ "$state" = "仍启用" ] && SW_ACTIVE=$((SW_ACTIVE+1)) || SW_DISABLED=$((SW_DISABLED+1))
+        echo "  [注意] $spkg: $state; 命中: 包名在名单中; 名单: ${svendor:-未知} (${stype:-监控软件})"
+      fi
+    done < "$TMP/sw_pkgs"
+  fi
+
+  # 证书指纹匹配: 仅用户区应用 (拉取 APK 到临时文件计算 SHA-1)
+  SW_CERT_TOOL=""
+  APKSIGNER_BIN="$(command -v apksigner 2>/dev/null || true)"
+  if [ -z "$APKSIGNER_BIN" ]; then
+    for f in "$HOME"/android-sdk/*/apksigner; do
+      [ -x "$f" ] && { APKSIGNER_BIN="$f"; break; }
+    done
+  fi
+  if [ -n "$APKSIGNER_BIN" ]; then
+    SW_CERT_TOOL="apksigner"
+  elif command -v keytool >/dev/null 2>&1; then
+    SW_CERT_TOOL="keytool"
+  fi
+  if [ "$CERTS" -eq 0 ]; then
+    echo "  [说明] 证书指纹检查未启用. 加 --certs 深入检查 (拉取用户区 APK, 可能耗时)"
+  elif [ -n "$SW_CERT_TOOL" ]; then
+    echo "  正在检查用户区应用签名证书 (可能耗时)"
+    while IFS= read -r line; do
+      [ -z "$line" ] && continue
+      path="${line%%=*}"
+      path="${path#package:}"
+      pkg="${line##*=}"
+      [ -z "$pkg" ] && continue
+      [ -n "${SW_SEEN[$pkg]:-}" ] && continue
+      hashes=""
+      if [ "$SW_CERT_TOOL" = "apksigner" ]; then
+        hashes="$("${ADB[@]}" exec-out cat "$path" </dev/null 2>/dev/null | "$APKSIGNER_BIN" verify --print-certs /dev/stdin 2>/dev/null | sed -n 's/^.*SHA-1 digest: *//p' | tr -d ' \r' | tr 'a-f' 'A-F')"
+      else
+        tmpapk="$TMP/sw-cert.apk"
+        "${ADB[@]}" exec-out cat "$path" </dev/null 2>/dev/null > "$tmpapk"
+        [ -s "$tmpapk" ] || { rm -f "$tmpapk"; continue; }
+        hashes="$(keytool -printcert -jarfile "$tmpapk" 2>/dev/null | sed -n 's/.*SHA1: *//p' | tr -d ' \r:' | tr 'a-f' 'A-F')"
+        rm -f "$tmpapk"
+      fi
+      for h in $hashes; do
+        info="${SW_CERT_MAP[$h]:-}"
+        [ -z "$info" ] && continue
+        svendor="${info%%|*}"
+        stype="${info#*|}"
+        state="仍启用"
+        is_disabled "$pkg" && state="已禁用"
+        SW_SEEN[$pkg]=1
+        SW_HITS=$((SW_HITS+1))
+        [ "$state" = "仍启用" ] && SW_ACTIVE=$((SW_ACTIVE+1)) || SW_DISABLED=$((SW_DISABLED+1))
+        echo "  [注意] $pkg: $state; 命中: 签名证书指纹; 名单: ${svendor:-未知} (${stype:-监控软件})"
+        break
+      done
+    done < <("${ADB[@]}" shell 'pm list packages -3 -f' </dev/null 2>/dev/null | tr -d '\r')
+  else
+    echo "  [说明] 未找到 apksigner 或 keytool, 跳过证书指纹检查"
+  fi
+
+  if [ "$SW_HITS" -eq 0 ]; then
+    echo "  [正常] 未发现已安装应用命中 (包名 $SW_PKGS_COUNT 条, 证书 $SW_CERTS_COUNT 条)"
+  else
+    if [ "$SW_ACTIVE" -gt 0 ]; then
+      echo "  [风险] 命中且仍启用 $SW_ACTIVE 个, 已禁用 $SW_DISABLED 个. 建议在系统设置卸载."
+    else
+      echo "  [注意] 命中应用均已禁用, 仍建议卸载."
+    fi
+  fi
+  echo "  说明: 名单不完整, 未命中不代表安全."
+fi
+echo
+
+# ---------- 4. 关注应用 (禁用 + 定位权限) ----------
+echo "[4/7] 关注应用 (来自规则 watch)"
 if [ -z "$PROFILE_NAME" ]; then
   echo "  [说明] 未匹配厂商规则, 无关注应用清单"
 elif [ "$WATCH_COUNT" -eq 0 ]; then
   echo "  [说明] 匹配规则未配置关注应用"
 else
-  while IFS=$'\t' read -r pkg label loc; do
+  while IFS=$'\t' read -r pkg label loc cat; do
     [ -z "$pkg" ] && continue
     if ! is_installed "$pkg"; then
       echo "  [正常] $label ($pkg): 未安装"
@@ -429,6 +558,11 @@ else
       echo "  [注意] $label ($pkg): 仍启用"
       do_fix "禁用 $label ($pkg): pm disable-user --user 0 $pkg" \
         pm disable-user --user 0 "$pkg"
+    fi
+    if [ -n "$cat" ]; then
+      while IFS=$'\t' read -r rcat rname rpkg rsrc rurl; do
+        [ "$rcat" = "$cat" ] && echo "  [信息] 替换参考: $rname ($rpkg), 获取: $rsrc $rurl"
+      done < "$TMP/repl"
     fi
     if [ "$loc" = "1" ]; then
       for perm in ACCESS_FINE_LOCATION ACCESS_COARSE_LOCATION ACCESS_BACKGROUND_LOCATION; do
@@ -445,11 +579,11 @@ fi
 echo
 
 # ---------- 4. 强停进程 ----------
-echo "[4/6] 强停进程 (规则 watch 中已安装的关注应用)"
+echo "[5/7] 强停进程 (规则 watch 中已安装的关注应用)"
 if [ "$WATCH_COUNT" -eq 0 ] || [ -z "$PROFILE_NAME" ]; then
   echo "  [说明] 无关注应用清单"
 else
-  while IFS=$'\t' read -r pkg label loc; do
+  while IFS=$'\t' read -r pkg label loc cat; do
     [ -z "$pkg" ] && continue
     is_installed "$pkg" || continue
     do_fix "强停 $label ($pkg): am force-stop $pkg" am force-stop "$pkg"
@@ -458,7 +592,7 @@ fi
 echo
 
 # ---------- 5. 默认桌面 ----------
-echo "[5/6] 默认桌面"
+echo "[6/7] 默认桌面"
 HOME_COMPS="$(sh_ cmd package query-activities --brief -a android.intent.action.MAIN -c android.intent.category.HOME \
   | grep -oE '[A-Za-z0-9_.]+/[A-Za-z0-9_.$]+' | sort -u)"
 CUR_HOME="$(sh_ cmd package resolve-activity --brief -a android.intent.action.MAIN -c android.intent.category.HOME \
@@ -493,7 +627,7 @@ fi
 echo
 
 # ---------- 6. 输入法 ----------
-echo "[6/6] 输入法"
+echo "[7/7] 输入法"
 IME_ALL="$(sh_ ime list -a -s)"
 IME_ENABLED="$(sh_ ime list -s)"
 DEF_IME="$(sh_ settings get secure default_input_method)"
@@ -534,6 +668,23 @@ else
     fi
   done <<< "$IME_ALL"
   DEF_IME="$SAVED_DEF"
+fi
+echo
+
+# ---------- 替换参考 ----------
+if [ -s "$TMP/repl" ]; then
+  echo "[信息] 替换参考与获取渠道 (rules common.replacements)"
+  while IFS=$'\t' read -r rcat rname rpkg rsrc rurl; do
+    [ -z "$rcat" ] && continue
+    echo "  $rcat: $rname ($rpkg) - $rsrc $rurl"
+  done < "$TMP/repl"
+fi
+if [ -s "$TMP/guide" ]; then
+  echo "  获取渠道:"
+  while IFS=$'\t' read -r gname gurl gnote; do
+    [ -z "$gname" ] && continue
+    echo "    - $gname: $gurl${gnote:+ - $gnote}"
+  done < "$TMP/guide"
 fi
 echo
 
