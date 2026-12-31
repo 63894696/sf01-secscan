@@ -114,12 +114,12 @@ def main():
     common.setdefault("imeWhitelist", rules["common"].get("imeWhitelist", []))
     common["replacementGuide"] = [
         {"name": "F-Droid", "url": "https://f-droid.org/", "note": "开源应用目录, 只上架自由开源软件."},
-        {"name": "GitHub Releases", "url": "https://github.com/", "note": "开发者官方发布页, 优先官方仓库."},
+        {"name": "GitHub Releases", "url": "https://github.com/amirzaidi/Launcher3/releases", "note": "开发者官方发布页, 优先官方仓库."},
         {"name": "Obtainium", "url": "https://f-droid.org/packages/dev.imranr.obtainium.fdroid/", "note": "从官方来源跟踪并更新应用."},
     ]
     common["replacements"] = [
         {"category": "桌面", "pkg": "fr.neamar.kiss", "name": "KISS Launcher", "source": "F-Droid", "url": "https://f-droid.org/packages/fr.neamar.kiss/"},
-        {"category": "桌面", "pkg": "amirz.rootless.nexuslauncher", "name": "Rootless Pixel Launcher", "source": "GitHub Releases", "url": "https://github.com/amirz/RootlessPixelLauncher/releases"},
+        {"category": "桌面", "pkg": "amirz.rootless.nexuslauncher", "name": "Rootless Pixel Launcher", "source": "GitHub Releases", "url": "https://github.com/amirzaidi/Launcher3/releases"},
         {"category": "文件管理", "pkg": "me.zhanghai.android.files", "name": "Material Files", "source": "F-Droid", "url": "https://f-droid.org/packages/me.zhanghai.android.files/"},
         {"category": "相册", "pkg": "org.fossify.gallery", "name": "Fossify Gallery", "source": "F-Droid", "url": "https://f-droid.org/packages/org.fossify.gallery/"},
         {"category": "记事", "pkg": "org.fossify.notes", "name": "Fossify Notes", "source": "F-Droid", "url": "https://f-droid.org/packages/org.fossify.notes/"},

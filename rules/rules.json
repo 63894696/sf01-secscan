@@ -25,7 +25,7 @@
       },
       {
         "name": "GitHub Releases",
-        "url": "https://github.com/",
+        "url": "https://github.com/amirzaidi/Launcher3/releases",
         "note": "开发者官方发布页, 优先官方仓库."
       },
       {
@@ -47,7 +47,7 @@
         "pkg": "amirz.rootless.nexuslauncher",
         "name": "Rootless Pixel Launcher",
         "source": "GitHub Releases",
-        "url": "https://github.com/amirz/RootlessPixelLauncher/releases"
+        "url": "https://github.com/amirzaidi/Launcher3/releases"
       },
       {
         "category": "文件管理",
