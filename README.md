@@ -33,7 +33,14 @@
 ./tools/fix-adb.sh --apply
 ```
 
-可选: `--device SERIAL` 指定设备, `--rules PATH` 指定规则文件.
+回滚 (从 `backups/` 最新快照恢复监听器, 无障碍, 默认桌面, 输入法; 默认只读, 逐项确认后执行):
+
+```bash
+./tools/fix-adb.sh --restore
+./tools/fix-adb.sh --restore --apply
+```
+
+可选: `--restore-file FILE` 指定快照, `--device SERIAL` 指定设备, `--rules PATH` 指定规则文件.
 修复项: 清空通知监听器, 清空无障碍, 禁用关注应用, 撤销关注应用定位权限,
 强停进程, 设默认桌面, 设默认输入法并禁用非白名单输入法. 规则读取 `rules/rules.json`,
 设备不匹配规则时只做通用检查.

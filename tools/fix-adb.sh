@@ -7,6 +7,8 @@ set -uo pipefail
 APPLY=0
 SERIAL=""
 RULES=""
+MODE="fix"
+RESTORE_FILE=""
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 ROOT_DIR="$(cd "$SCRIPT_DIR/.." && pwd)"
 RULES_DEFAULT="$ROOT_DIR/rules/rules.json"
@@ -17,6 +19,8 @@ usage() {
 
 默认只读: 检查设备并列出计划修复, 不修改设备.
   --apply          逐项询问确认后执行修复 (输入 y 才执行)
+  --restore        回滚模式: 从 backups/ 最新快照恢复监听器, 无障碍, 默认桌面, 输入法 (默认只读)
+  --restore-file F 回滚模式并指定快照文件
   --device SERIAL  指定设备 (adb -s SERIAL), 默认用唯一连接的设备
   --rules PATH     指定规则文件, 默认 rules/rules.json
   -h, --help       显示本帮助
@@ -24,12 +28,15 @@ usage() {
 只读检查项: 通知监听器, 无障碍, 默认桌面, 输入法, 关注应用, 定位开关.
 修复项(需 --apply 且逐项确认): 清空通知监听器, 清空无障碍, 禁用关注应用,
 撤销关注应用定位权限, 强停进程, 设默认桌面, 设默认输入法并禁用非白名单输入法.
+回滚项(需 --restore --apply 且逐项确认): 按快照恢复监听器, 无障碍, 默认桌面, 输入法.
 USAGE
 }
 
 while [ $# -gt 0 ]; do
   case "$1" in
     --apply) APPLY=1 ;;
+    --restore) MODE=restore ;;
+    --restore-file) MODE=restore; RESTORE_FILE="${2:-}"; shift ;;
     --device) SERIAL="${2:-}"; shift ;;
     --rules) RULES="${2:-}"; shift ;;
     -h|--help) usage; exit 0 ;;
@@ -151,7 +158,11 @@ mapfile -t IME_WL < "$TMP/imewl"
 WATCH_COUNT=0
 [ -f "$TMP/watch" ] && WATCH_COUNT="$(grep -c . "$TMP/watch" 2>/dev/null || echo 0)"
 
-echo "==== 手机安全自检 - PC 侧 adb 修复 ===="
+if [ "$MODE" = "restore" ]; then
+  echo "==== 手机安全自检 - PC 侧 adb 回滚 ===="
+else
+  echo "==== 手机安全自检 - PC 侧 adb 修复 ===="
+fi
 echo "设备: $BRAND $MODEL / Android $REL (SDK $SDK)"
 echo "规则: $RULES (更新 $UPDATED)"
 if [ -n "$PROFILE_NAME" ]; then
@@ -159,7 +170,13 @@ if [ -n "$PROFILE_NAME" ]; then
 else
   echo "规则匹配: 通用模式 (未匹配厂商规则, 只做通用检查, 无关注应用清单)"
 fi
-if [ "$APPLY" -eq 1 ]; then
+if [ "$MODE" = "restore" ]; then
+  if [ "$APPLY" -eq 1 ]; then
+    echo "模式: 回滚 (每项询问, 输入 y 才执行)"
+  else
+    echo "模式: 只读 (不修改设备; 加 --apply 并逐项确认后才执行回滚)"
+  fi
+elif [ "$APPLY" -eq 1 ]; then
   echo "模式: 修复 (每项询问, 输入 y 才执行)"
 else
   echo "模式: 只读 (不修改设备; 加 --apply 并逐项确认后才执行修复)"
@@ -182,6 +199,7 @@ backup_snapshot() {
     echo "default_input_method=$(sh_ settings get secure default_input_method)"
     echo "enabled_input_methods=$(sh_ settings get secure enabled_input_methods)"
     echo "location_mode=$(sh_ settings get secure location_mode)"
+    echo "default_home=$(sh_ cmd package resolve-activity --brief -a android.intent.action.MAIN -c android.intent.category.HOME | grep -oE '[A-Za-z0-9_.]+/[A-Za-z0-9_.$]+' | tail -n 1)"
     for p in $(sh_ pm list packages -d | sed 's/^package://'); do echo "disabled_package=$p"; done
   } > "$bk" 2>/dev/null
   echo "  已保存修复前快照: $bk"
@@ -223,6 +241,130 @@ is_disabled() { in_list "$1" "$PKGS_DIS"; }
 perm_granted() {
   sh_ "dumpsys package $1" | grep -qE "$2: granted=true"
 }
+
+# ---------- 回滚模式: 从快照恢复 ----------
+restore_flow() {
+  local bk="$RESTORE_FILE"
+  if [ -z "$bk" ]; then
+    bk="$(ls -1t "$ROOT_DIR/backups"/*.txt 2>/dev/null | head -n 1)"
+  fi
+  if [ -z "$bk" ] || [ ! -f "$bk" ]; then
+    echo "没有可用的快照 (backups/*.txt 不存在或为空)." >&2
+    exit 1
+  fi
+  echo "快照: $bk"
+  snap() { grep -m1 "^$1=" "$bk" 2>/dev/null | sed "s/^$1=//"; }
+
+  # 1. 通知监听器
+  echo "[1/4] 通知监听器"
+  local cur sval
+  cur="$(sh_ settings get secure enabled_notification_listeners)"
+  sval="$(snap enabled_notification_listeners)"
+  if [ "$cur" = "$sval" ]; then
+    echo "  [正常] 已是快照值: ${cur:-空}"
+  elif [ -z "$sval" ] || [ "$sval" = "null" ]; then
+    echo "  [注意] 当前: ${cur:-空}; 快照: 空"
+    do_fix "恢复通知监听器为空: settings delete secure enabled_notification_listeners" \
+      settings delete secure enabled_notification_listeners
+  else
+    echo "  [注意] 当前: ${cur:-空}"
+    echo "         快照: $sval"
+    do_fix "恢复通知监听器为快照值: settings put secure enabled_notification_listeners '$sval'" \
+      settings put secure enabled_notification_listeners "$sval"
+  fi
+  echo
+
+  # 2. 无障碍服务
+  echo "[2/4] 无障碍服务"
+  cur="$(sh_ settings get secure enabled_accessibility_services)"
+  sval="$(snap enabled_accessibility_services)"
+  if [ "$cur" = "$sval" ]; then
+    echo "  [正常] 已是快照值: ${cur:-空}"
+  elif [ -z "$sval" ] || [ "$sval" = "null" ]; then
+    echo "  [注意] 当前: ${cur:-空}; 快照: 空"
+    do_fix "恢复无障碍服务为空: settings delete secure enabled_accessibility_services" \
+      settings delete secure enabled_accessibility_services
+  else
+    echo "  [注意] 当前: ${cur:-空}"
+    echo "         快照: $sval"
+    do_fix "恢复无障碍服务为快照值: settings put secure enabled_accessibility_services '$sval'" \
+      settings put secure enabled_accessibility_services "$sval"
+  fi
+  echo
+
+  # 3. 默认桌面
+  echo "[3/4] 默认桌面"
+  cur="$(sh_ cmd package resolve-activity --brief -a android.intent.action.MAIN -c android.intent.category.HOME \
+    | grep -oE '[A-Za-z0-9_.]+/[A-Za-z0-9_.$]+' | tail -n 1)"
+  sval="$(snap default_home)"
+  if [ -z "$sval" ]; then
+    echo "  [说明] 快照未记录默认桌面 (旧版快照), 跳过. 当前: ${cur:-未知}"
+  elif [ "$cur" = "$sval" ]; then
+    echo "  [正常] 已是快照值: $cur"
+  else
+    echo "  [注意] 当前: ${cur:-未知}"
+    echo "         快照: $sval"
+    do_fix "恢复默认桌面为 $sval: cmd package set-home-activity $sval" \
+      cmd package set-home-activity "$sval"
+  fi
+  echo
+
+  # 4. 输入法
+  echo "[4/4] 输入法"
+  local cur_def snap_def cur_en snap_en id
+  cur_def="$(sh_ settings get secure default_input_method)"
+  snap_def="$(snap default_input_method)"
+  cur_en="$(sh_ settings get secure enabled_input_methods)"
+  snap_en="$(snap enabled_input_methods)"
+  echo "  当前默认: ${cur_def:-未知}"
+  echo "  快照默认: ${snap_def:-未记录}"
+  if [ -z "$snap_def" ] && [ -z "$snap_en" ]; then
+    echo "  [说明] 快照未记录输入法, 跳过"
+  else
+    # 4a. 启用快照中的输入法
+    if [ -n "$snap_en" ]; then
+      while read -r id; do
+        [ -z "$id" ] && continue
+        if printf '%s\n' "$cur_en" | tr ':' '\n' | grep -qx "$id"; then
+          echo "  [正常] 输入法已启用: $id"
+        else
+          echo "  [注意] 快照中启用但当前未启用: $id"
+          do_fix "启用输入法 $id: ime enable $id" ime enable "$id"
+        fi
+      done <<< "$(printf '%s\n' "$snap_en" | tr ':' '\n')"
+    fi
+    # 4b. 恢复默认输入法
+    if [ -n "$snap_def" ] && [ "$cur_def" != "$snap_def" ]; then
+      echo "  [注意] 默认输入法不是快照值"
+      do_fix "恢复默认输入法 $snap_def: ime set $snap_def" ime set "$snap_def"
+    elif [ -n "$snap_def" ]; then
+      echo "  [正常] 默认输入法已是快照值: $snap_def"
+    fi
+    # 4c. 禁用快照中未启用的输入法
+    if [ -n "$cur_en" ]; then
+      while read -r id; do
+        [ -z "$id" ] && continue
+        if printf '%s\n' "$snap_en" | tr ':' '\n' | grep -qx "$id"; then
+          continue
+        fi
+        echo "  [注意] 快照中未启用但当前启用: $id"
+        do_fix "禁用输入法 $id: ime disable $id" ime disable "$id"
+      done <<< "$(printf '%s\n' "$cur_en" | tr ':' '\n')"
+    fi
+  fi
+  echo
+
+  if [ "$APPLY" -eq 0 ]; then
+    echo "只读检查结束. 未修改设备. 需要回滚时运行: tools/fix-adb.sh --restore --apply"
+  else
+    echo "回滚流程结束. 建议重新运行扫描 App 和本脚本只读模式确认结果."
+  fi
+}
+
+if [ "$MODE" = "restore" ]; then
+  restore_flow
+  exit 0
+fi
 
 # ---------- 1. 通知监听器 ----------
 echo "[1/6] 通知监听器"

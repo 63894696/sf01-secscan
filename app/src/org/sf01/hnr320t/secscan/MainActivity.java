@@ -390,7 +390,7 @@ public class MainActivity extends Activity {
             if (pkg.equals(homePkg) && !homeWhitelisted) appendItem(badItems, "占用默认桌面");
             if (pkg.equals(defImePkg) && !imeWl.contains(pkg)) appendItem(badItems, "占用默认输入法");
             String perm = locationPerms(ctx, pkg);
-            if (!"未授予".equals(perm)) appendItem(confirmItems, "位置权限: " + perm);
+            if (!"未授予".equals(perm)) appendItem(confirmItems, "已获位置权限: " + perm);
             if (badItems.length() > 0) {
                 suspCount++;
                 suspSb.append("- ").append(label).append(" (").append(pkg).append("): ").append(badItems).append("\n");
@@ -405,10 +405,12 @@ public class MainActivity extends Activity {
             tpDetail.append("\n\n可疑占用(需处理):\n").append(suspSb.toString().trim());
         }
         if (confirmCount > 0) {
-            tpDetail.append("\n\n需人工确认(申请定位权限):\n").append(confirmSb.toString().trim());
+            tpDetail.append("\n\n已获定位权限的应用(").append(confirmCount).append(" 个, 需你逐个确认是否必要):\n").append(confirmSb.toString().trim());
+            tpDetail.append("\n\n说明: 精确位置=能知道你的具体地点; 大致位置=只能知道大概区域(如城市); 后台位置=应用退到后台后仍能获取位置.");
+            tpDetail.append("\n只列出已获定位权限的应用. 其余启用中的应用没有定位权限, 不逐个列出.");
         }
         if (suspCount == 0 && confirmCount == 0) {
-            tpDetail.append("\n没有第三方应用占用敏感位置或申请定位权限.");
+            tpDetail.append("\n没有第三方应用占用敏感位置或已获定位权限.");
         }
         tpDetail.append("\n\n应用来源不作为判断依据; 以下只看当前占用和权限.");
         int tpLevel = suspCount > 0 ? BAD : (confirmCount > 0 ? WARN : OK);
@@ -447,7 +449,7 @@ public class MainActivity extends Activity {
                 line.append("- ").append(label).append(" (").append(pkg).append("): ").append(state);
                 if (item.locationPerms && ai != null) {
                     String perm = locationPerms(ctx, pkg);
-                    line.append("\n  位置权限: ").append(perm);
+                    line.append("\n  已获位置权限: ").append("未授予".equals(perm) ? "无" : perm);
                     if (!"未授予".equals(perm)) {
                         if (ai.enabled) {
                             level = BAD;
@@ -540,11 +542,11 @@ public class MainActivity extends Activity {
                 android.Manifest.permission.ACCESS_COARSE_LOCATION,
                 "android.permission.ACCESS_BACKGROUND_LOCATION"
         };
-        String[] names = {"精确", "粗略", "后台"};
+        String[] names = {"精确位置", "大致位置", "后台位置"};
         StringBuilder granted = new StringBuilder();
         for (int i = 0; i < perms.length; i++) {
             if (PackageManager.PERMISSION_GRANTED == ctx.getPackageManager().checkPermission(perms[i], pkg)) {
-                if (granted.length() > 0) granted.append(", ");
+                if (granted.length() > 0) granted.append("、");
                 granted.append(names[i]);
             }
         }
