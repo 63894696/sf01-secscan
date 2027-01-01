@@ -1,0 +1,247 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>SecScan 手机安全自检 — Babelspan</title>
+  <meta name="description" content="SecScan 手机安全自检：规则驱动的只读安全扫描工具，面向 Android 9+ 设备。不修改任何系统设置，不申请网络权限，不以应用来源作为判断依据。" />
+  <meta name="robots" content="index,follow" />
+  <link rel="canonical" href="https://secscan.babelspan.com/" />
+  <link rel="icon" type="image/png" href="https://www.babelspan.com/assets/babelspan-mark-primary-avatar.png" />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Instrument+Serif:ital@0;1&family=Sora:wght@400;500;600;700&display=swap" rel="stylesheet" />
+  <style>
+    :root {
+      --ink: #12151a; --line: rgba(232,220,198,.12);
+      --paper: #e8dcc6; --muted: #9aa3b2; --copper: #c47a3a; --copper-bright: #e09a55; --teal: #3d9b8f;
+      --panel: #171c24;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0; font-family: "Sora", system-ui, -apple-system, "PingFang SC", "Microsoft YaHei", sans-serif; color: var(--paper);
+      background:
+        radial-gradient(1000px 500px at 8% -8%, rgba(196,122,58,.20), transparent 55%),
+        radial-gradient(800px 420px at 92% 0%, rgba(61,155,143,.14), transparent 50%),
+        linear-gradient(165deg, #0e1116, #171c24 50%, #12151a);
+      background-attachment: fixed; min-height: 100vh;
+    }
+    .wrap { width: min(880px, calc(100% - 2rem)); margin: 0 auto; padding: 2.4rem 0 4rem; }
+    .brand { font-family: "Instrument Serif", Georgia, serif; font-size: clamp(2.2rem, 5vw, 3.2rem); margin: 0; line-height: 1; }
+    .brand em { color: var(--copper-bright); font-style: italic; }
+    .sub { color: var(--muted); margin: .8rem 0 0; line-height: 1.7; font-size: 1rem; }
+    .kicker { color: var(--copper-bright); letter-spacing: .06em; font-size: .85rem; margin: .5rem 0 0; }
+    nav { display: flex; flex-wrap: wrap; gap: .7rem; margin: 1.5rem 0; }
+    a.btn {
+      display: inline-block; text-decoration: none; color: var(--paper); font: inherit;
+      border: 1px solid var(--line); background: rgba(255,255,255,.04); padding: .55rem .95rem; border-radius: .55rem;
+    }
+    a.btn.primary { border-color: rgba(224,154,85,.55); background: rgba(196,122,58,.18); color: var(--copper-bright); font-weight: 600; }
+    a.btn:hover { background: rgba(196,122,58,.22); }
+    h2 { font-size: 1.25rem; margin: 2.2rem 0 .8rem; padding-left: .7rem; border-left: 4px solid var(--copper); }
+    h3 { font-size: 1rem; margin: 1.2rem 0 .4rem; color: var(--copper-bright); }
+    p, li { line-height: 1.8; color: var(--paper); }
+    .muted { color: var(--muted); }
+    .panel { background: rgba(23,28,36,.85); border: 1px solid var(--line); border-radius: 14px; padding: 1.2rem 1.4rem; margin: .9rem 0; }
+    .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: .8rem; }
+    .card { background: rgba(23,28,36,.8); border: 1px solid var(--line); border-radius: 12px; padding: 1rem 1.1rem; }
+    .card b { color: var(--copper-bright); }
+    .card p { font-size: .9rem; color: var(--muted); margin: .4rem 0 0; }
+    code { background: rgba(0,0,0,.35); border: 1px solid var(--line); border-radius: 6px; padding: .1rem .4rem; font-size: .85em; color: var(--copper-bright); }
+    pre { background: rgba(0,0,0,.35); border: 1px solid var(--line); border-radius: 10px; padding: .9rem 1.1rem; overflow-x: auto; }
+    pre code { background: none; border: none; padding: 0; color: var(--paper); }
+    ol, ul { padding-left: 1.3rem; }
+    .note { font-size: .88rem; color: var(--muted); border-left: 3px solid var(--teal); padding-left: .8rem; margin: .8rem 0; }
+    a.link { color: var(--copper-bright); text-decoration: none; border-bottom: 1px solid rgba(224,154,85,.4); }
+    ol.steps { list-style: none; padding-left: 0; counter-reset: s; }
+    ol.steps li { position: relative; padding-left: 2.2rem; margin: .7rem 0; }
+    ol.steps li::before {
+      counter-increment: s; content: counter(s); position: absolute; left: 0; top: .2rem;
+      width: 1.55rem; height: 1.55rem; border-radius: 50%; background: rgba(196,122,58,.22);
+      color: var(--copper-bright); font-weight: 600; font-size: .85rem;
+      display: flex; align-items: center; justify-content: center;
+    }
+    .dlrow { display: flex; flex-wrap: wrap; gap: .8rem; align-items: center; }
+    .dlrow .meta { font-size: .82rem; color: var(--muted); }
+    .gh-list { list-style: none; padding-left: 0; margin: .6rem 0 0; }
+    .gh-list li { margin: .45rem 0; }
+    footer { margin-top: 3rem; border-top: 1px solid var(--line); padding-top: 1rem; color: var(--muted); font-size: .85rem; }
+    footer a { color: var(--copper-bright); text-decoration: none; }
+    .sharebox { display: flex; flex-direction: column; gap: .4rem; }
+    .sharebox a { color: var(--copper-bright); text-decoration: none; word-break: break-all; }
+  </style>
+</head>
+<body>
+<div class="wrap">
+  <p class="kicker">BABELSPAN · 安全工具</p>
+  <h1 class="brand">SecScan <em>手机安全自检</em></h1>
+  <p class="sub">规则驱动的只读安全扫描工具,面向 Android 9 及以上设备. 不修改任何系统设置, 不申请网络权限, 不以应用来源作为判断依据. 只看设备当前状态是否安全.</p>
+
+  <nav>
+    <a class="btn primary" href="https://github.com/63894696/sf01-secscan" target="_blank" rel="noopener noreferrer">GitHub 项目仓</a>
+    <a class="btn" href="https://github.com/63894696/sf01-secscan/raw/main/dist/secscan.apk">下载 secscan.apk</a>
+    <a class="btn" href="#guide">使用引导</a>
+    <a class="btn" href="https://www.babelspan.com/">返回主站</a>
+  </nav>
+
+  <h2>它做什么</h2>
+  <div class="panel">
+    <ul>
+      <li>只读检查: 通知监听器, 无障碍服务, 监控软件名单 (Echap), 默认桌面, 输入法, 第三方应用的敏感占用和定位权限, 危险权限 (麦克风 / 相机 / 短信 / 通讯录 / 后台位置), 追踪器特征 (Exodus), 签名核对, 设备管理员, 系统定位开关, 规则中的关注应用.</li>
+      <li>检查结果分为: 风险, 注意, 正常, 说明.</li>
+      <li>不 root, 不做动态插桩, 不做功耗测量.</li>
+      <li>修复操作 (禁用应用, 清空监听器, 强停进程) 不在应用内执行; 请在 PC 侧使用仓库中的 <code>tools/fix-adb.sh</code>.</li>
+    </ul>
+  </div>
+
+  <h2>原则</h2>
+  <ul>
+    <li>违背用户设置自动运行的程序都是恶意行为.</li>
+    <li>应用商店不等于安全: 应用商店可能被用作恶意分发渠道. 本工具不看应用来源, 只看设备当前状态.</li>
+    <li>未知设备只显示通用检查项.</li>
+  </ul>
+
+  <h2 id="guide">使用引导</h2>
+  <ol class="steps">
+    <li>从 GitHub 项目仓下载并安装 <code>secscan.apk</code> (仓库 <code>dist/secscan.apk</code>).</li>
+    <li>打开「手机安全自检」, 点击「开始扫描」.</li>
+    <li>按卡片颜色处理: 红色 [风险] 需处理, 橙色 [注意] 需确认, 蓝色 [说明] 为参考信息, 绿色 [正常] 为通过.</li>
+    <li>需要修复时, 在 PC 侧用 adb 执行对应操作 (见下方).</li>
+  </ol>
+  <p class="note">应用没有网络权限. 规则默认内置在 APK 中, 也可用 adb 推送外部规则覆盖.</p>
+
+  <h2>PC 侧修复 (fix-adb.sh)</h2>
+  <div class="panel">
+    <p>默认只读, 不修改设备:</p>
+    <pre><code>./tools/fix-adb.sh</code></pre>
+    <p>逐项询问确认后执行修复 (输入 y 才执行, 执行前自动把当前设置存到 <code>backups/</code>):</p>
+    <pre><code>./tools/fix-adb.sh --apply</code></pre>
+    <p class="muted">修复项: 清空通知监听器, 清空无障碍, 禁用关注应用, 撤销关注应用定位权限, 强停进程, 设默认桌面, 设默认输入法并禁用非白名单输入法. 还包括 Echap 监控软件名单检查与危险权限审计. 加 <code>--certs</code> 核对签名证书, 加 <code>--trackers</code> 设备端扫描追踪器.</p>
+  </div>
+
+  <h2>AI 辅助操作 (复制提示词)</h2>
+  <div class="panel">
+    <p>如果你的 AI 助手能运行终端命令, 可以复制下方提示词粘贴给 AI, 让 AI 按 SecScan 流程操作 PC 侧 adb, 并解答你的问题. 默认只读, 修复需逐项确认.</p>
+    <p class="muted">提示词文件: <a class="link" href="https://github.com/63894696/sf01-secscan/blob/main/tools/secscan-ai-prompt.md" target="_blank" rel="noopener noreferrer">tools/secscan-ai-prompt.md</a> (可下载). AI 运行命令前请确认你信任该环境.</p>
+    <button type="button" class="btn" id="copyPromptBtn" style="cursor:pointer;">复制提示词</button>
+    <span id="copyStatus" class="muted" style="margin-left:.6rem;"></span>
+    <pre id="aiPrompt" style="margin-top:.8rem; max-height: 320px; overflow: auto;"><code>你是一个 PC 侧助手, 帮助用户使用 SecScan (手机安全自检) 项目的 tools/fix-adb.sh 对 Android 设备做只读检查与修复.
+
+## 环境与脚本
+- 项目仓库: https://github.com/63894696/sf01-secscan
+- 修复脚本: tools/fix-adb.sh (默认只读, 不修改设备)
+- 规则文件: rules/rules.json
+- 设备端扫描器: tools/device-scanner.dex (由 --trackers 使用)
+- 快照目录: backups/ (修复前自动保存)
+
+## 你的工作方式
+1. 先确认 adb 可用且设备已授权: 运行 `adb devices`, 必须看到 device 状态. 若没有, 告诉用户开启 USB 调试并授权, 不要继续.
+2. 默认只做只读检查. 除非用户明确要求修复, 不执行任何修改.
+3. 每一步先说明你要做什么和为什么, 再执行命令, 然后解释输出. 用户随时可以问问题.
+4. 修复必须逐项确认: 对每一项修复, 先说明&quot;将执行: X (命令 Y)&quot;, 等用户回复 y/yes 才执行; 用户回复 n 或其它则跳过. 不要批量自动执行.
+5. 执行修复前, 确认用户已了解: 修复会修改系统设置, 但执行前自动保存快照到 backups/, 可用 --restore 回滚.
+6. 涉及 --certs (拉取 APK, 耗时) 和 --trackers (设备端扫描, 约 20 秒) 时, 先告知耗时并询问是否启用.
+
+## 常用命令
+- 只读检查 (基础): `./tools/fix-adb.sh`
+- 只读检查 (深入): `./tools/fix-adb.sh --certs --trackers`
+- 指定设备: `./tools/fix-adb.sh --device &lt;serial&gt;` (可与上面组合)
+- 修复 (逐项确认, 交互终端): `./tools/fix-adb.sh --apply`
+- 修复 (已在对话中逐项确认, 非交互): `./tools/fix-adb.sh --apply --yes`
+- 回滚只读: `./tools/fix-adb.sh --restore`
+- 回滚执行: `./tools/fix-adb.sh --restore --apply` (交互) 或 `--restore --apply --yes` (已确认)
+- 指定快照: `./tools/fix-adb.sh --restore --restore-file backups/&lt;file&gt;.txt`
+- 帮助: `./tools/fix-adb.sh --help`
+
+## 修复项与对应命令 (供逐项执行/解释)
+脚本 --apply 会逐项询问. 若使用 --yes, 脚本会自动执行下列全部命中项, 但仍会先保存快照. 你也可以按用户选择只执行部分, 此时直接运行对应 adb 命令:
+- 清空通知监听器: `adb shell settings delete secure enabled_notification_listeners`
+- 清空无障碍服务: `adb shell settings delete secure enabled_accessibility_services`
+- 禁用关注应用: `adb shell pm disable-user --user 0 &lt;pkg&gt;`
+- 撤销关注应用定位权限: `adb shell pm revoke &lt;pkg&gt; android.permission.ACCESS_FINE_LOCATION` (及 COARSE/BACKGROUND)
+- 强停进程: `adb shell am force-stop &lt;pkg&gt;`
+- 设默认桌面: `adb shell cmd package set-home-activity &lt;comp&gt;`
+- 设默认输入法: `adb shell ime set &lt;id&gt;`; 启用: `adb shell ime enable &lt;id&gt;`; 禁用非白名单: `adb shell ime disable &lt;id&gt;`
+
+## 安全原则
+- 默认只读. 不在用户未明确同意的情况下执行任何修改.
+- 执行修改前必须先保存快照 (脚本 --apply 会自动做; 手动执行时先提醒用户).
+- 不卸载应用, 不删除数据, 不 root. 只禁用/撤销权限/强停/改默认.
+- 监控软件 (Echap 命中) 建议在系统设置中卸载, 脚本不自动卸载.
+- 危险权限审计为只读, 不自动撤销, 需用户自行判断.
+- --trackers 命中追踪器特征不等于恶意, 需用户自行确认.
+
+## 回答问题
+- 可解释任何检查项含义, 风险等级, 替换参考 (rules.json replacements/replacementGuide).
+- 可帮助解读输出中的 [风险]/[注意]/[正常]/[说明].
+- 可指导如何开启 USB 调试, 如何处理&quot;未授权&quot;设备.
+- 不确定时, 建议用户查看仓库 README 与 rules/rules.json.
+
+## 结束
+每次操作后, 建议用户重新运行只读检查确认结果, 并保留 backups/ 快照以便回滚.</code></pre>
+  </div>
+
+  <h2>规则文件</h2>
+  <div class="panel">
+    <p>规则源文件: <a class="link" href="https://github.com/63894696/sf01-secscan/blob/main/rules/rules.json" target="_blank" rel="noopener noreferrer">rules/rules.json</a>. 按设备厂商 / 系统版本 / 机型匹配规则; 未知设备只显示通用检查项. 规则数据单独维护.</p>
+  </div>
+
+  <h2>站内其它应用</h2>
+  <div class="grid">
+    <div class="card">
+      <b>Prisir 灵犀拼音</b>
+      <p>纯本地运行的拼音输入法, 安卓 / Windows / Linux 三端同源 Rust 引擎. 无账号, 不强制联网.</p>
+      <p><a class="link" href="https://www.babelspan.com/prisir-ime.html">查看详情 →</a></p>
+    </div>
+    <div class="card">
+      <b>Prisir 翻译插件</b>
+      <p>灵犀拼音的翻译功能与插件说明.</p>
+      <p><a class="link" href="https://www.babelspan.com/prisir.html">查看详情 →</a></p>
+    </div>
+    <div class="card">
+      <b>SecureDM (Mixin)</b>
+      <p>端到端加密私信与群语音, 本机客户端, 会话不落网站.</p>
+      <p><a class="link" href="https://dm.babelspan.com/">查看详情 →</a></p>
+    </div>
+    <div class="card">
+      <b>Babelspan 论坛</b>
+      <p>免注册, 公钥即账号, 签名即发帖.</p>
+      <p><a class="link" href="https://bbs.babelspan.com/">前往论坛 →</a></p>
+    </div>
+  </div>
+
+  <h2>分享与快捷访问</h2>
+  <div class="panel sharebox">
+    <div>本页: <a href="https://secscan.babelspan.com/">https://secscan.babelspan.com/</a></div>
+    <div>主站: <a href="https://www.babelspan.com/">https://www.babelspan.com/</a></div>
+    <div>项目仓: <a href="https://github.com/63894696/sf01-secscan">https://github.com/63894696/sf01-secscan</a></div>
+  </div>
+
+  <footer>
+    <p>扫描代码与规则格式使用 AGPL-3.0 许可, 规则数据单独维护. 源码: <a href="https://github.com/63894696/sf01-secscan">github.com/63894696/sf01-secscan</a></p>
+    <p><a href="https://www.babelspan.com/">返回 Babelspan</a></p>
+  </footer>
+</div>
+<script>
+(function(){
+  var btn = document.getElementById('copyPromptBtn');
+  var status = document.getElementById('copyStatus');
+  var pre = document.getElementById('aiPrompt');
+  if (!btn || !pre) return;
+  btn.addEventListener('click', function(){
+    var text = pre.textContent || '';
+    function done(ok){ status.textContent = ok ? '已复制到剪贴板.' : '复制失败, 请手动选择复制.'; }
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      navigator.clipboard.writeText(text).then(function(){ done(true); }, function(){ done(false); });
+    } else {
+      try {
+        var ta = document.createElement('textarea');
+        ta.value = text; document.body.appendChild(ta); ta.select();
+        document.execCommand('copy'); document.body.removeChild(ta); done(true);
+      } catch (e) { done(false); }
+    }
+  });
+})();
+</script>
+</body>
+</html>

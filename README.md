@@ -22,6 +22,13 @@
 | `tools/import-echap.py`, `tools/import-exodus-trackers.py` | 同步 Echap 名单 / Exodus 追踪器特征到规则 |
 | `tools/device-scanner/`, `tools/device-scanner.dex`, `tools/build-device-scanner.sh` | 设备端追踪器扫描器 (fix-adb.sh --trackers 推到设备运行) |
 | `tools/scan-trackers.py` | 本地按规则扫描单个 APK 的追踪器特征 (离线备用) |
+| `tools/secscan-ai-prompt.md` | PC 侧 AI 辅助操作提示词 (复制粘贴给 AI 助手) |
+
+## PC 侧 AI 辅助 (复制提示词)
+
+若你的 AI 助手能运行终端命令, 可复制 `tools/secscan-ai-prompt.md` 中的提示词粘贴给 AI,
+让 AI 按 SecScan 流程操作 PC 侧 adb 并解答问题. 默认只读, 修复逐项确认;
+确认后 AI 使用 `--apply --yes` 非交互执行. 提示词文件与介绍页 "AI 辅助操作" 区块均可复制.
 
 ## PC 侧 adb 修复
 
@@ -36,6 +43,9 @@
 ```bash
 ./tools/fix-adb.sh --apply
 ```
+
+非交互 (AI/脚本已确认后): `./tools/fix-adb.sh --apply --yes` (执行前仍自动保存快照).
+
 
 回滚 (从 `backups/` 最新快照恢复监听器, 无障碍, 默认桌面, 输入法; 默认只读, 逐项确认后执行):
 
@@ -107,4 +117,4 @@ adb push rules/rules.json /sdcard/Android/data/org.sf01.hnr320t.secscan/files/ru
 
 ## 许可
 
-MIT, 见 `LICENSE`. 规则数据单独维护.
+AGPL-3.0, 见 `LICENSE`. 规则数据单独维护.

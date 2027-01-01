@@ -11,6 +11,7 @@ MODE="fix"
 RESTORE_FILE=""
 CERTS=0
 TRACKERS=0
+YES=0
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 ROOT_DIR="$(cd "$SCRIPT_DIR/.." && pwd)"
 RULES_DEFAULT="$ROOT_DIR/rules/rules.json"
@@ -27,6 +28,8 @@ usage() {
   --rules PATH     指定规则文件, 默认 rules/rules.json
   --certs          深入检查证书指纹和规则签名指纹 (拉取用户区 APK, 可能耗时)
   --trackers       扫描追踪器特征(Exodus Privacy) (推送到设备端扫描, 不拉取 APK)
+  --yes            非交互确认: 与 --apply / --restore --apply 配合, 自动确认所有修复项
+                   (默认仍逐项询问; 仅在已明确同意后使用)
   -h, --help       显示本帮助
 
 只读检查项: 通知监听器, 无障碍, 监控软件名单(Echap), 关注应用, 危险权限(麦克风/相机/短信/通讯录/后台位置), 默认桌面, 输入法, 定位开关; 加 --certs 核对签名指纹, 加 --trackers 扫描追踪器特征.
@@ -41,6 +44,7 @@ while [ $# -gt 0 ]; do
     --apply) APPLY=1 ;;
     --certs) CERTS=1 ;;
     --trackers) TRACKERS=1 ;;
+    --yes) YES=1 ;;
     --restore) MODE=restore ;;
     --restore-file) MODE=restore; RESTORE_FILE="${2:-}"; shift ;;
     --device) SERIAL="${2:-}"; shift ;;
@@ -206,12 +210,20 @@ else
 fi
 if [ "$MODE" = "restore" ]; then
   if [ "$APPLY" -eq 1 ]; then
-    echo "模式: 回滚 (每项询问, 输入 y 才执行)"
+    if [ "$YES" -eq 1 ]; then
+      echo "模式: 回滚 (非交互, --yes 自动确认, 执行前自动保存快照)"
+    else
+      echo "模式: 回滚 (每项询问, 输入 y 才执行)"
+    fi
   else
     echo "模式: 只读 (不修改设备; 加 --apply 并逐项确认后才执行回滚)"
   fi
 elif [ "$APPLY" -eq 1 ]; then
-  echo "模式: 修复 (每项询问, 输入 y 才执行)"
+  if [ "$YES" -eq 1 ]; then
+    echo "模式: 修复 (非交互, --yes 自动确认, 执行前自动保存快照)"
+  else
+    echo "模式: 修复 (每项询问, 输入 y 才执行)"
+  fi
 else
   echo "模式: 只读 (不修改设备; 加 --apply 并逐项确认后才执行修复)"
 fi
@@ -244,6 +256,15 @@ do_fix() {
   local desc="$1"; shift
   if [ "$APPLY" -eq 0 ]; then
     echo "  [只读] 计划: $desc"
+    return 0
+  fi
+  if [ "$YES" -eq 1 ]; then
+    backup_snapshot
+    if sh_ "$@" >/dev/null 2>&1; then
+      echo "  [执行] $desc -> 已执行"
+    else
+      echo "  [执行] $desc -> 执行失败 (命令返回非 0)"
+    fi
     return 0
   fi
   printf '  执行 [%s]? [y/N] ' "$desc"

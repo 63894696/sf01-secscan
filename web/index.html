@@ -53,6 +53,7 @@
     <li>检查结果分为: 风险, 注意, 正常, 说明.</li>
     <li>不 root, 不做动态插桩, 不做功耗测量.</li>
     <li>修复操作 (禁用应用, 清空监听器, 强停进程) 不在此应用内执行; 请在 PC 侧使用 <a href="https://github.com/63894696/sf01-secscan/blob/main/tools/fix-adb.sh">tools/fix-adb.sh</a>, 从项目仓库下载.</li>
+    <li>若你的 AI 助手能运行终端命令, 可复制 <a href="https://github.com/63894696/sf01-secscan/blob/main/tools/secscan-ai-prompt.md">AI 提示词</a> 粘贴给 AI, 让 AI 按流程操作 (默认只读, 修复逐项确认).</li>
   </ul>
 
   <h2>应用商店不等于安全</h2>
@@ -102,8 +103,21 @@
     <ul id="guideList"></ul>
   </div>
 
+  <h2>相关应用与站点</h2>
+  <div class="card">
+    <p class="muted">本站其它已发布的应用与入口,方便传播与快速访问.</p>
+    <ul>
+      <li><a href="https://www.babelspan.com/prisir-ime.html" target="_blank" rel="noopener noreferrer">Prisir 灵犀拼音</a> - 纯本地拼音输入法, 安卓 / Windows / Linux 三端.</li>
+      <li><a href="https://www.babelspan.com/prisir.html" target="_blank" rel="noopener noreferrer">Prisir 翻译插件</a> - 翻译功能说明.</li>
+      <li><a href="https://dm.babelspan.com/" target="_blank" rel="noopener noreferrer">SecureDM (Mixin)</a> - 端到端加密私信与群语音, 本机客户端.</li>
+      <li><a href="https://bbs.babelspan.com/" target="_blank" rel="noopener noreferrer">Babelspan 论坛</a> - 免注册, 公钥即账号.</li>
+      <li><a href="https://www.babelspan.com/" target="_blank" rel="noopener noreferrer">Babelspan 主站</a> - https://www.babelspan.com/</li>
+      <li><a href="https://secscan.babelspan.com/" target="_blank" rel="noopener noreferrer">SecScan 介绍页</a> - https://secscan.babelspan.com/</li>
+    </ul>
+  </div>
+
   <h2>许可</h2>
-  <p class="muted">扫描代码与规则格式使用 MIT 许可, 规则数据单独维护. 源码: <a href="https://github.com/63894696/sf01-secscan">github.com/63894696/sf01-secscan</a></p>
+  <p class="muted">扫描代码与规则格式使用 AGPL-3.0 许可, 规则数据单独维护. 源码: <a href="https://github.com/63894696/sf01-secscan">github.com/63894696/sf01-secscan</a></p>
 </main>
 <script>
 (function () {
