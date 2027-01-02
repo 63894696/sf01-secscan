@@ -12,6 +12,11 @@ RESTORE_FILE=""
 CERTS=0
 TRACKERS=0
 YES=0
+LIST_ITEMS=0
+FIX_ITEM=""
+SNAPSHOT_ONLY=0
+PRINT_HASHES=0
+ITEM_MATCHED=0
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 ROOT_DIR="$(cd "$SCRIPT_DIR/.." && pwd)"
 RULES_DEFAULT="$ROOT_DIR/rules/rules.json"
@@ -32,6 +37,14 @@ usage() {
                    (默认仍逐项询问; 仅在已明确同意后使用)
   -h, --help       显示本帮助
 
+命令模块 (AI/脚本只用这些固定模块, 不自行拼 adb 命令):
+  list             只读, 列出当前设备可修复项 id (别名 --list-fixes)
+  fix ID           只执行单个修复项 ID (自动保存快照; ID 来自 list; 别名 --fix ID)
+  snapshot         只保存当前设置快照到 backups/ (别名 --snapshot)
+  hashes           打印脚本/规则/设备端扫描器 sha256 供与仓库核对 (别名 --hashes)
+  restore          回滚模式 (等价 --restore)
+  check            只读检查 (等价默认)
+
 只读检查项: 通知监听器, 无障碍, 监控软件名单(Echap), 关注应用, 危险权限(麦克风/相机/短信/通讯录/后台位置), 默认桌面, 输入法, 定位开关; 加 --certs 核对签名指纹, 加 --trackers 扫描追踪器特征.
 修复项(需 --apply 且逐项确认): 清空通知监听器, 清空无障碍, 禁用关注应用,
 撤销关注应用定位权限, 强停进程, 设默认桌面, 设默认输入法并禁用非白名单输入法.
@@ -45,7 +58,12 @@ while [ $# -gt 0 ]; do
     --certs) CERTS=1 ;;
     --trackers) TRACKERS=1 ;;
     --yes) YES=1 ;;
-    --restore) MODE=restore ;;
+    --list-fixes|list) LIST_ITEMS=1 ;;
+    --fix|fix) FIX_ITEM="${2:-}"; [ -z "$FIX_ITEM" ] && { echo "缺少修复项 id" >&2; exit 2; }; shift ;;
+    --snapshot|snapshot) SNAPSHOT_ONLY=1 ;;
+    --hashes|hashes) PRINT_HASHES=1 ;;
+    --restore|restore) MODE=restore ;;
+    check) : ;;
     --restore-file) MODE=restore; RESTORE_FILE="${2:-}"; shift ;;
     --device) SERIAL="${2:-}"; shift ;;
     --rules) RULES="${2:-}"; shift ;;
@@ -60,6 +78,17 @@ RULES="${RULES:-$RULES_DEFAULT}"
 if [ ! -f "$RULES" ]; then
   echo "规则文件不存在: $RULES" >&2
   exit 1
+fi
+
+if [ "$PRINT_HASHES" -eq 1 ]; then
+  echo "==== 手机安全自检 - 文件哈希 ===="
+  for f in "$SCRIPT_DIR/fix-adb.sh" "$SCRIPT_DIR/device-scanner.dex" "$RULES"; do
+    [ -f "$f" ] && sha256sum "$f"
+  done
+  if command -v git >/dev/null 2>&1 && git -C "$ROOT_DIR" rev-parse --short HEAD >/dev/null 2>&1; then
+    echo "git: $(git -C "$ROOT_DIR" rev-parse HEAD)"
+  fi
+  exit 0
 fi
 
 ADB=(adb)
@@ -224,8 +253,15 @@ elif [ "$APPLY" -eq 1 ]; then
   else
     echo "模式: 修复 (每项询问, 输入 y 才执行)"
   fi
+elif [ "$LIST_ITEMS" -eq 1 ] || [ -n "$FIX_ITEM" ]; then
+  :
 else
   echo "模式: 只读 (不修改设备; 加 --apply 并逐项确认后才执行修复)"
+fi
+if [ "$LIST_ITEMS" -eq 1 ]; then
+  echo "模式: 列出可修复项 (只读)"
+elif [ -n "$FIX_ITEM" ]; then
+  echo "模式: 单项修复 ($FIX_ITEM; 执行前自动保存快照)"
 fi
 echo
 
@@ -251,14 +287,25 @@ backup_snapshot() {
   echo "  已保存修复前快照: $bk"
 }
 
-# 执行或列出修复: do_fix "描述" 命令参数...
+# 执行或列出修复: do_fix "项id" "描述" 命令参数...
 do_fix() {
-  local desc="$1"; shift
-  if [ "$APPLY" -eq 0 ]; then
+  local item="$1" desc="$2"; shift 2
+  if [ "$LIST_ITEMS" -eq 1 ]; then
+    case "$item" in restore.*) return 0 ;; esac
+    echo "  [可修复] $item | $desc"
+    return 0
+  fi
+  if [ -n "$FIX_ITEM" ] && [ "$item" != "$FIX_ITEM" ]; then
+    return 0
+  fi
+  if [ -n "$FIX_ITEM" ]; then
+    ITEM_MATCHED=1
+  fi
+  if [ "$APPLY" -eq 0 ] && [ -z "$FIX_ITEM" ]; then
     echo "  [只读] 计划: $desc"
     return 0
   fi
-  if [ "$YES" -eq 1 ]; then
+  if [ "$YES" -eq 1 ] || [ -n "$FIX_ITEM" ]; then
     backup_snapshot
     if sh_ "$@" >/dev/null 2>&1; then
       echo "  [执行] $desc -> 已执行"
@@ -285,6 +332,12 @@ do_fix() {
     *) echo "     跳过" ;;
   esac
 }
+
+if [ "$SNAPSHOT_ONLY" -eq 1 ]; then
+  echo "==== 手机安全自检 - 保存快照 ===="
+  backup_snapshot
+  exit 0
+fi
 
 PKGS_ALL="$(sh_ pm list packages)"
 PKGS_DIS="$(sh_ pm list packages -d)"
@@ -319,12 +372,12 @@ restore_flow() {
     echo "  [正常] 已是快照值: ${cur:-空}"
   elif [ -z "$sval" ] || [ "$sval" = "null" ]; then
     echo "  [注意] 当前: ${cur:-空}; 快照: 空"
-    do_fix "恢复通知监听器为空: settings delete secure enabled_notification_listeners" \
+    do_fix "restore.notify" "恢复通知监听器为空: settings delete secure enabled_notification_listeners" \
       settings delete secure enabled_notification_listeners
   else
     echo "  [注意] 当前: ${cur:-空}"
     echo "         快照: $sval"
-    do_fix "恢复通知监听器为快照值: settings put secure enabled_notification_listeners '$sval'" \
+    do_fix "restore.notify" "恢复通知监听器为快照值: settings put secure enabled_notification_listeners '$sval'" \
       settings put secure enabled_notification_listeners "$sval"
   fi
   echo
@@ -337,12 +390,12 @@ restore_flow() {
     echo "  [正常] 已是快照值: ${cur:-空}"
   elif [ -z "$sval" ] || [ "$sval" = "null" ]; then
     echo "  [注意] 当前: ${cur:-空}; 快照: 空"
-    do_fix "恢复无障碍服务为空: settings delete secure enabled_accessibility_services" \
+    do_fix "restore.a11y" "恢复无障碍服务为空: settings delete secure enabled_accessibility_services" \
       settings delete secure enabled_accessibility_services
   else
     echo "  [注意] 当前: ${cur:-空}"
     echo "         快照: $sval"
-    do_fix "恢复无障碍服务为快照值: settings put secure enabled_accessibility_services '$sval'" \
+    do_fix "restore.a11y" "恢复无障碍服务为快照值: settings put secure enabled_accessibility_services '$sval'" \
       settings put secure enabled_accessibility_services "$sval"
   fi
   echo
@@ -359,7 +412,7 @@ restore_flow() {
   else
     echo "  [注意] 当前: ${cur:-未知}"
     echo "         快照: $sval"
-    do_fix "恢复默认桌面为 $sval: cmd package set-home-activity $sval" \
+    do_fix "restore.home" "恢复默认桌面为 $sval: cmd package set-home-activity $sval" \
       cmd package set-home-activity "$sval"
   fi
   echo
@@ -384,14 +437,14 @@ restore_flow() {
           echo "  [正常] 输入法已启用: $id"
         else
           echo "  [注意] 快照中启用但当前未启用: $id"
-          do_fix "启用输入法 $id: ime enable $id" ime enable "$id"
+          do_fix "restore.ime.enable:$id" "启用输入法 $id: ime enable $id" ime enable "$id"
         fi
       done <<< "$(printf '%s\n' "$snap_en" | tr ':' '\n')"
     fi
     # 4b. 恢复默认输入法
     if [ -n "$snap_def" ] && [ "$cur_def" != "$snap_def" ]; then
       echo "  [注意] 默认输入法不是快照值"
-      do_fix "恢复默认输入法 $snap_def: ime set $snap_def" ime set "$snap_def"
+      do_fix "restore.ime.set" "恢复默认输入法 $snap_def: ime set $snap_def" ime set "$snap_def"
     elif [ -n "$snap_def" ]; then
       echo "  [正常] 默认输入法已是快照值: $snap_def"
     fi
@@ -403,7 +456,7 @@ restore_flow() {
           continue
         fi
         echo "  [注意] 快照中未启用但当前启用: $id"
-        do_fix "禁用输入法 $id: ime disable $id" ime disable "$id"
+        do_fix "restore.ime.disable:$id" "禁用输入法 $id: ime disable $id" ime disable "$id"
       done <<< "$(printf '%s\n' "$cur_en" | tr ':' '\n')"
     fi
   fi
@@ -442,7 +495,7 @@ else
     fi
     echo "    - $item ($state)"
   done
-  do_fix "清空通知监听器: settings delete secure enabled_notification_listeners" \
+  do_fix "notify.clear" "清空通知监听器: settings delete secure enabled_notification_listeners" \
     settings delete secure enabled_notification_listeners
 fi
 echo
@@ -460,7 +513,7 @@ else
     if is_disabled "$pkg"; then state="应用已禁用"; else state="应用仍启用"; fi
     echo "    - $item ($state)"
   done
-  do_fix "清空无障碍服务: settings delete secure enabled_accessibility_services" \
+  do_fix "a11y.clear" "清空无障碍服务: settings delete secure enabled_accessibility_services" \
     settings delete secure enabled_accessibility_services
 fi
 echo
@@ -633,7 +686,7 @@ else
       echo "  [正常] $label ($pkg): 已禁用"
     else
       echo "  [注意] $label ($pkg): 仍启用"
-      do_fix "禁用 $label ($pkg): pm disable-user --user 0 $pkg" \
+      do_fix "app.disable:$pkg" "禁用 $label ($pkg): pm disable-user --user 0 $pkg" \
         pm disable-user --user 0 "$pkg"
     fi
     if [ -n "$cat" ]; then
@@ -646,7 +699,7 @@ else
         full="android.permission.$perm"
         if perm_granted "$pkg" "$full"; then
           echo "  [注意] $label ($pkg): 已授予 $perm"
-          do_fix "撤销 $label ($pkg) 权限 $perm: pm revoke $pkg $full" \
+          do_fix "app.revoke:$pkg:$perm" "撤销 $label ($pkg) 权限 $perm: pm revoke $pkg $full" \
             pm revoke "$pkg" "$full"
         fi
       done
@@ -663,7 +716,7 @@ else
   while IFS=$'\t' read -r pkg label loc cat; do
     [ -z "$pkg" ] && continue
     is_installed "$pkg" || continue
-    do_fix "强停 $label ($pkg): am force-stop $pkg" am force-stop "$pkg"
+    do_fix "app.force-stop:$pkg" "强停 $label ($pkg): am force-stop $pkg" am force-stop "$pkg"
   done < "$TMP/watch"
 fi
 echo
@@ -742,7 +795,7 @@ else
     echo "  [注意] 白名单中的桌面未安装: ${HOME_WL[*]}"
   else
     echo "  [注意] 默认桌面不在白名单: ${CUR_HOME:-未知}"
-    do_fix "设默认桌面为 $TARGET_HOME: cmd package set-home-activity $TARGET_HOME" \
+    do_fix "home.set:$TARGET_HOME" "设默认桌面为 $TARGET_HOME: cmd package set-home-activity $TARGET_HOME" \
       cmd package set-home-activity "$TARGET_HOME"
   fi
 fi
@@ -765,11 +818,11 @@ else
     TARGET_IME="$id"
     echo "  [正常] 白名单输入法可用: $id"
     if ! printf '%s\n' "$IME_ENABLED" | grep -qx "$id"; then
-      do_fix "启用输入法 $id: ime enable $id" ime enable "$id"
+      do_fix "ime.enable:$id" "启用输入法 $id: ime enable $id" ime enable "$id"
     fi
     if [ "$DEF_IME" != "$id" ]; then
       echo "  [注意] 默认输入法不是白名单输入法"
-      do_fix "设默认输入法 $id: ime set $id" ime set "$id"
+      do_fix "ime.set:$id" "设默认输入法 $id: ime set $id" ime set "$id"
     else
       echo "  [正常] 默认输入法在白名单中"
     fi
@@ -786,7 +839,7 @@ else
     [ "$keep" -eq 1 ] && continue
     if printf '%s\n' "$IME_ENABLED" | grep -qx "$id"; then
       echo "  [注意] 启用中的非白名单输入法: $id"
-      do_fix "禁用输入法 $id: ime disable $id" ime disable "$id"
+      do_fix "ime.disable:$id" "禁用输入法 $id: ime disable $id" ime disable "$id"
     fi
   done <<< "$IME_ALL"
   DEF_IME="$SAVED_DEF"
@@ -876,7 +929,15 @@ echo
 echo "[信息] 系统定位开关: $(sh_ settings get secure location_mode) (0=关闭, 不自动修改)"
 echo
 
-if [ "$APPLY" -eq 0 ]; then
+if [ "$LIST_ITEMS" -eq 1 ]; then
+  echo "可修复项列出结束. 用 tools/fix-adb.sh fix <id> 单项执行 (先得到用户确认)."
+elif [ -n "$FIX_ITEM" ]; then
+  if [ "$ITEM_MATCHED" -eq 0 ]; then
+    echo "未找到可执行的修复项: $FIX_ITEM (运行 list 查看当前设备可修复项)." >&2
+    exit 2
+  fi
+  echo "单项修复结束. 建议重新运行只读检查确认结果."
+elif [ "$APPLY" -eq 0 ]; then
   echo "只读检查结束. 未修改设备. 需要修复时运行: tools/fix-adb.sh --apply"
 else
   echo "修复流程结束. 建议重新运行扫描 App 和本脚本只读模式确认结果."
